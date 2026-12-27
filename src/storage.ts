@@ -580,7 +580,7 @@ export function parseBackupPayload(rawText: string): ParsedBackupPayload {
     };
   }
   if (!parsedRoot || typeof parsedRoot !== 'object') {
-    throw new Error('Invalid JSON: paste the JSON array or backup object from the old app.');
+    throw new Error('Invalid JSON: expected a Wicksy Darts backup file.');
   }
   const root = parsedRoot as Record<string, unknown>;
 
@@ -676,6 +676,4 @@ export function mergeBackupData(
     settings: incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
   };
 }
-
-export const LEGACY_EXTRACTOR_SNIPPET = `(async()=>{const k=['darts_pro_players_v2','darts_pro_history_v2','darts_pro_saved_games_v1','darts_pro_settings_v2'];const g=async(a,b)=>{const r=localStorage.getItem(a)||(b?localStorage.getItem(b):null);if(r)return JSON.parse(r);try{const db=await new Promise((ok,no)=>{const q=indexedDB.open('DartsProPersistentVault',1);q.onsuccess=()=>ok(q.result);q.onerror=no});return await new Promise(ok=>{const tx=db.transaction('kv_store','readonly').objectStore('kv_store').get(a);tx.onsuccess=()=>ok(tx.result??null);tx.onerror=()=>ok(null)})}catch{return null}};const out={app:'wicksy-darts',version:2,players:await g(k[0],'darts_pro_players_v1'),history:await g(k[1],'darts_pro_history_v1'),savedGames:await g(k[2]),settings:await g(k[3])};const j=JSON.stringify(out,null,2);console.log(j);if(typeof copy==='function')copy(j);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([j],{type:'application/json'}));a.download='wicksy-darts-legacy-backup.json';a.click()})()`;
 

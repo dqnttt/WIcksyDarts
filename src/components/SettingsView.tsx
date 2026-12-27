@@ -1,11 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Smartphone, ChevronDown, ChevronRight, ClipboardPaste, Cloud, Copy, Download, Play, RefreshCw, Upload, Volume2 } from 'lucide-react';
+import { Smartphone, ChevronRight, Cloud, Copy, Download, Play, RefreshCw, Upload, Volume2 } from 'lucide-react';
 import { getSavedUpdateRepo, saveUpdateRepo } from '../appUpdate';
 import { APP_VERSION } from '../appVersion';
 import { ANNOUNCER_VOICES, normalizeAnnouncerVoice, SoundFX, VoiceCaller } from '../audio';
 import { THEMES } from '../constants';
-import { LEGACY_EXTRACTOR_SNIPPET } from '../storage';
 import type { AppSettings, PlayerProfile, ThemeId } from '../types';
 
 interface SettingsViewProps {
@@ -23,11 +22,6 @@ interface SettingsViewProps {
     file: File,
     mode?: 'replace' | 'merge'
   ) => Promise<{ ok: boolean; message: string }>;
-  onImportBackupText: (
-    rawText: string,
-    mode?: 'replace' | 'merge'
-  ) => { ok: boolean; message: string };
-  onNotify: (msg: string, isError?: boolean) => void;
 }
 
 const SwitchRow: React.FC<{
@@ -73,13 +67,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportBackup,
   onCopyBackup,
   onImportBackup,
-  onImportBackupText,
-  onNotify,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [importMode, setImportMode] = useState<'replace' | 'merge'>('replace');
-  const [migrateOpen, setMigrateOpen] = useState(false);
-  const [pastedJson, setPastedJson] = useState('');
   const [backupStatus, setBackupStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [updateRepo, setUpdateRepo] = useState<string>(() => getSavedUpdateRepo());
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -415,7 +405,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           Device Backup
         </h2>
         <p className="text-xs text-zinc-400 leading-relaxed">
-          Data stays stored locally on your device. Export, import, or paste legacy JSON anytime.
+          Data stays stored locally on your device. Export, import, or copy JSON backups anytime.
         </p>
 
         <div className="flex items-center justify-between gap-3">
@@ -505,74 +495,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {backupStatus.message}
           </p>
         )}
-
-        <div className="pt-2 hairline-t space-y-2.5">
-          <button
-            type="button"
-            onClick={() => setMigrateOpen((prev) => !prev)}
-            className="w-full py-2.5 flex items-center justify-between gap-2 text-left text-xs font-bold text-zinc-200 hover:text-white min-h-[44px]"
-          >
-            <span className="inline-flex items-center gap-2">
-              <ClipboardPaste className="w-4 h-4 accent-text shrink-0" />
-              Paste JSON or Migrate Previous App
-            </span>
-            <ChevronDown
-              className={`w-4 h-4 text-zinc-400 transition-transform ${
-                migrateOpen ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {migrateOpen && (
-            <div className="space-y-2.5 pt-1">
-              <textarea
-                value={pastedJson}
-                onChange={(e) => setPastedJson(e.target.value)}
-                rows={4}
-                placeholder="Paste backup JSON or exported localStorage data from the previous HTML app..."
-                className="w-full px-3 py-2.5 rounded-xl bg-[#0d0d10] border border-white/12 text-xs font-mono-stat text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/25"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!pastedJson.trim()) {
-                      const msg = 'Paste backup JSON first';
-                      setBackupStatus({ ok: false, message: msg });
-                      onNotify(msg, true);
-                      return;
-                    }
-                    const res = onImportBackupText(pastedJson, importMode);
-                    setBackupStatus(res);
-                    if (res.ok) setPastedJson('');
-                  }}
-                  className="py-2.5 rounded-xl accent-soft accent-text border border-current font-bold text-xs min-h-[44px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Upload className="w-3.5 h-3.5 shrink-0" />
-                  Restore Pasted
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(LEGACY_EXTRACTOR_SNIPPET);
-                      onNotify('Console extractor copied');
-                    } catch {
-                      onNotify('Copy blocked by browser', true);
-                    }
-                  }}
-                  className="py-2.5 rounded-xl surface-key text-zinc-200 font-bold text-xs min-h-[44px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Copy className="w-3.5 h-3.5 accent-text shrink-0" />
-                  Copy Extractor
-                </button>
-              </div>
-              <p className="text-[11px] text-zinc-400 leading-relaxed">
-                Your old HTML file has no Export button built in. Open the previous app in Chrome DevTools (or inspect its Android WebView via chrome://inspect), paste the copied extractor into the Console to download a backup JSON, then import or paste it here.
-              </p>
-            </div>
-          )}
-        </div>
       </section>
 
       <section className="surface-card rounded-2xl p-4 space-y-3">

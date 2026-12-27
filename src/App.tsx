@@ -3906,8 +3906,6 @@ export default function App() {
                       onExportBackup={handleExportBackup}
                       onCopyBackup={handleCopyBackup}
                       onImportBackup={handleImportBackup}
-                      onImportBackupText={handleImportBackupText}
-                      onNotify={showToast}
                     />
                   )}
                 </motion.div>
