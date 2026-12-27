@@ -31,13 +31,21 @@ export type ThemeId =
   | 'amber'
   | 'gold'
   | 'copper'
-  | 'slate';
+  | 'slate'
+  | 'grad_sunset'
+  | 'grad_aurora'
+  | 'grad_electric'
+  | 'grad_synth'
+  | 'grad_inferno'
+  | 'grad_mint'
+  | 'grad_royal'
+  | 'grad_twilight';
 
 export type CpuDifficultyId = 'easy' | 'medium' | 'club' | 'hard' | 'pro';
 
 export type SoundPack = 'synth' | 'custom';
 
-export type ScoringInputMode = 'keypad' | 'dartboard';
+export type ScoringInputMode = 'keypad';
 
 export type PreferredDouble =
   | 'any'

@@ -7,8 +7,6 @@ import {
   Clock,
   Crosshair,
   Download,
-  Maximize2,
-  Minimize2,
   RotateCcw,
   Save,
   Settings,
@@ -182,6 +180,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(initialRef.current.settings);
   const [match, setMatch] = useState<MatchState | null>(initialRef.current.activeMatch);
   const [activeTab, setActiveTab] = useState<TabId>('play');
+  const [tabDir, setTabDir] = useState<1 | -1>(1);
   const [historyScope, setHistoryScope] = useState<'matches' | 'practice'>('matches');
   const [statsOpenHallToken, setStatsOpenHallToken] = useState<number>(0);
   const [logPastCamdenOpen, setLogPastCamdenOpen] = useState<boolean>(false);
@@ -457,7 +456,7 @@ export default function App() {
     (headline: string, subtitle?: string, tone: CelebrationBurst['tone'] = 'accent') => {
       setBurst({ id: Date.now() + Math.floor(Math.random() * 1000), headline, subtitle, tone });
       if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
-      burstTimerRef.current = setTimeout(() => setBurst(null), 1350);
+      burstTimerRef.current = setTimeout(() => setBurst(null), 1550);
     },
     []
   );
@@ -1915,9 +1914,11 @@ export default function App() {
       p.totalStrokes += strokes;
 
       if (strokes === 1) {
-        triggerBurst('ACE!', p.name, 'gold');
+        triggerBurst('HOLE IN ONE!', p.name, 'gold');
       } else if (strokes === 2) {
         triggerBurst('BIRDIE', p.name, 'accent');
+      } else if (strokes >= 5) {
+        triggerBurst('DOUBLE BOGEY', p.name, 'danger');
       }
 
       if (next.turnIndex < pool.length - 1) {
@@ -2075,16 +2076,16 @@ export default function App() {
       next.undoStack = pushSnapshot(curr);
       if (strokes === 1) {
         SoundFX.holeInOne();
-        VoiceCaller.announceCallout('Hole in one! Ace!', 'high');
+        VoiceCaller.announceCallout('Hole in one!', 'high', 'ace');
       } else if (strokes === 2) {
         SoundFX.birdie();
-        VoiceCaller.announceCallout('Birdie!');
+        VoiceCaller.announceCallout('Birdie!', 'normal', 'birdie');
       } else if (strokes === 3) {
         SoundFX.par();
-        VoiceCaller.announceCallout('Par');
+        VoiceCaller.announceCallout('Par', 'normal', 'par');
       } else {
         SoundFX.bogey();
-        VoiceCaller.announceCallout('Double bogey');
+        VoiceCaller.announceCallout('Double bogey', 'normal', 'double_bogey');
       }
       applyGolfResult(next, strokes);
     },
@@ -2112,7 +2113,7 @@ export default function App() {
         const strokeMap = { D: 1, T: 2, S: 3, M: 5 };
         const best = Math.min(...next.currentDarts.map((c) => strokeMap[c]));
         if (best === 1) {
-          VoiceCaller.announceCallout('Ace!', 'high', 'ace');
+          VoiceCaller.announceCallout('Hole in one!', 'high', 'ace');
         } else if (best === 2) {
           VoiceCaller.announceCallout('Birdie!', 'normal', 'birdie');
         } else if (best === 3) {
@@ -3449,17 +3450,24 @@ export default function App() {
       <AnimatePresence>
         {showSplash && <LaunchSplash onComplete={() => setShowSplash(false)} />}
       </AnimatePresence>
-      <div className="min-h-[100dvh] android-backdrop text-zinc-100 flex justify-center">
+      {/* Full-viewport center-screen celebration bursts (mounted outside transformed shell) */}
+      <CelebrationOverlay burst={burst} />
+      <div className="h-[100dvh] overflow-hidden android-backdrop text-zinc-100 flex justify-center">
         {/* Centered Android APK Phone Shell */}
-        <div className="w-full max-w-[540px] min-h-[100dvh] android-shell flex flex-col relative shadow-[0_0_100px_rgba(0,0,0,0.85)] md:border-x md:border-white/[0.06]">
+        <motion.div
+          initial={false}
+          animate={
+            showSplash
+              ? { opacity: 0.18, scale: 0.955, y: 16 }
+              : { opacity: 1, scale: 1, y: 0 }
+          }
+          transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+          className="w-full max-w-[540px] h-[100dvh] overflow-hidden android-shell flex flex-col relative shadow-[0_0_100px_rgba(0,0,0,0.85)] md:border-x md:border-white/[0.06]"
+        >
           {/* Sticky Match or Practice Bar */}
           {match ? (
-            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d]/95 backdrop-blur-xl hairline-b">
-              <div
-                className={`px-3 sm:px-4 flex items-center justify-between gap-2 ${
-                  settings.compactScoring !== false ? 'h-12' : 'h-14 sm:gap-3'
-                }`}
-              >
+            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d]/95 backdrop-blur-xl hairline-b shrink-0">
+              <div className="px-3 sm:px-4 h-12 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-1.5 h-5 rounded-full accent-bg shrink-0" aria-hidden="true" />
                   <span className="font-display text-[22px] sm:text-[25px] font-black uppercase tracking-tight text-white truncate whitespace-nowrap leading-none">
@@ -3473,38 +3481,11 @@ export default function App() {
                     whileTap={{ scale: 0.9 }}
                     onClick={() => {
                       SoundFX.tap();
-                      updateSettings('compactScoring', settings.compactScoring === false);
-                    }}
-                    aria-label={
-                      settings.compactScoring !== false
-                        ? 'Switch to standard spacing'
-                        : 'Condense scoring layout to fit screen'
-                    }
-                    title={settings.compactScoring !== false ? 'Standard spacing' : 'Fit screen'}
-                    className={`rounded-xl flex items-center justify-center border transition-colors ${
-                      settings.compactScoring !== false
-                        ? 'w-8 h-8 accent-soft accent-text border-current/30'
-                        : 'w-9 h-9 surface-key border-transparent text-zinc-300'
-                    }`}
-                  >
-                    {settings.compactScoring !== false ? (
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <Minimize2 className="w-4 h-4" />
-                    )}
-                  </motion.button>
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.9 }}
-                    onClick={() => {
-                      SoundFX.tap();
                       setMatchStatsFocusId(null);
                       setMatchStatsOpen(true);
                     }}
                     aria-label="In-match stats"
-                    className={`${
-                      settings.compactScoring !== false ? 'w-8 h-8' : 'w-9 h-9'
-                    } rounded-xl surface-key flex items-center justify-center text-zinc-200`}
+                    className="w-8 h-8 rounded-xl surface-key flex items-center justify-center text-zinc-200"
                   >
                     <BarChart3 className="w-4 h-4 accent-text" />
                   </motion.button>
@@ -3516,9 +3497,7 @@ export default function App() {
                       setCastModalOpen(true);
                     }}
                     aria-label="Cast live scoreboard to TV"
-                    className={`relative rounded-xl flex items-center justify-center border transition-colors ${
-                      settings.compactScoring !== false ? 'w-8 h-8' : 'w-9 h-9'
-                    } ${
+                    className={`relative w-8 h-8 rounded-xl flex items-center justify-center border transition-colors ${
                       tvViewers > 0
                         ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
                         : 'surface-key border-transparent text-zinc-200'
@@ -3534,9 +3513,7 @@ export default function App() {
                     whileTap={{ scale: 0.9 }}
                     onClick={toggleSound}
                     aria-label={settings.soundEnabled ? 'Mute sound' : 'Unmute sound'}
-                    className={`${
-                      settings.compactScoring !== false ? 'w-8 h-8' : 'w-9 h-9'
-                    } rounded-xl surface-key flex items-center justify-center text-zinc-300`}
+                    className="w-8 h-8 rounded-xl surface-key flex items-center justify-center text-zinc-300"
                   >
                     {settings.soundEnabled ? (
                       <Volume2 className="w-4 h-4 accent-text" />
@@ -3548,9 +3525,7 @@ export default function App() {
                     type="button"
                     whileTap={{ scale: 0.92 }}
                     onClick={() => setConfirmQuitOpen(true)}
-                    className={`${
-                      settings.compactScoring !== false ? 'h-8 px-2.5' : 'h-9 px-3'
-                    } rounded-xl bg-rose-950/75 border border-rose-700/55 text-rose-100 text-xs font-bold inline-flex items-center justify-center whitespace-nowrap`}
+                    className="h-8 px-2.5 rounded-xl bg-rose-950/75 border border-rose-700/55 text-rose-100 text-xs font-bold inline-flex items-center justify-center whitespace-nowrap"
                   >
                     Exit
                   </motion.button>
@@ -3636,38 +3611,31 @@ export default function App() {
             )}
           </AnimatePresence>
 
-          {/* Full-screen Celebration Bursts (180, Ace, Shanghai, Checkout, Bust) */}
-          <CelebrationOverlay burst={burst} />
-
-          {/* Main Scrollable Viewport */}
+          {/* Main Viewport */}
           <main
-            className={`flex-1 w-full px-3 sm:px-3.5 flex flex-col ${
+            className={`flex-1 min-h-0 w-full px-3 sm:px-3.5 flex flex-col ${
               match
-                ? settings.compactScoring !== false
-                  ? 'pt-1.5 pb-[calc(max(var(--app-safe-bottom),6px)+6px)]'
-                  : 'pt-3 pb-[calc(max(var(--app-safe-bottom),10px)+16px)]'
+                ? 'pt-1.5 pb-[calc(max(var(--app-safe-bottom),6px)+6px)] overflow-hidden'
                 : activePractice
-                  ? 'pt-3 pb-[calc(max(var(--app-safe-bottom),10px)+16px)]'
-                  : 'safe-top-gap pb-[calc(76px+max(var(--app-safe-bottom),10px))]'
+                  ? 'pt-3 pb-[calc(max(var(--app-safe-bottom),10px)+16px)] overflow-y-auto overscroll-y-contain'
+                  : 'safe-top-gap pb-4 overflow-y-auto overscroll-y-contain'
             }`}
           >
             <AnimatePresence mode="wait">
               {match ? (
                 <motion.div
                   key={`match_${match.mode}`}
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="flex-1 flex flex-col"
+                  initial={{ opacity: 0, scale: 0.975, y: 14 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.985, y: -10 }}
+                  transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                  className="flex-1 min-h-0 flex flex-col"
                 >
                   <MatchView
                     match={match}
                     shakeKey={shakeKey}
-                    inputMode={settings.inputMode}
-                    compact={settings.compactScoring !== false}
+                    compact
                     playerPreferredDoubles={playerPreferredDoubles}
-                    onSetInputMode={(mode) => updateSettings('inputMode', mode)}
                     onSetMultiplier={handleSetMultiplier}
                     onUndo={handleUndo}
                     onX01Dart={handleX01Dart}
@@ -3758,8 +3726,6 @@ export default function App() {
                     config={activePractice.config}
                     player={activePracticePlayer}
                     initialSave={activePractice.initialSave}
-                    inputMode={settings.inputMode}
-                    onSetInputMode={(mode) => updateSettings('inputMode', mode)}
                     onTriggerBurst={triggerBurst}
                     onCompleteSession={(record, bestPatch) => {
                       livePracticeDraftRef.current = null;
@@ -3840,10 +3806,10 @@ export default function App() {
               ) : (
                 <motion.div
                   key={activeTab}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  initial={{ opacity: 0, x: tabDir * 18, scale: 0.992 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  exit={{ opacity: 0, x: tabDir * -14, scale: 0.992 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                   className="flex-1"
                 >
                   {activeTab === 'play' ? (
@@ -3971,10 +3937,10 @@ export default function App() {
             </AnimatePresence>
           </main>
 
-          {/* Broadcast Bottom Navigation Dock */}
+          {/* Broadcast Bottom Navigation Dock — Always pinned at bottom of screen */}
           {!match && !activePractice && (
             <nav
-              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[540px] z-30 bg-[#0d0d10]/96 backdrop-blur-xl hairline-t px-1 safe-bottom grid grid-cols-5"
+              className="shrink-0 w-full z-30 bg-[#0d0d10]/96 backdrop-blur-xl hairline-t px-1 safe-bottom grid grid-cols-5"
               aria-label="Primary navigation"
             >
               {NAV_ITEMS.map((item) => {
@@ -3987,6 +3953,9 @@ export default function App() {
                     whileTap={{ scale: 0.92 }}
                     onClick={() => {
                       if (activeTab !== item.id) {
+                        const prevIdx = NAV_ITEMS.findIndex((n) => n.id === activeTab);
+                        const nextIdx = NAV_ITEMS.findIndex((n) => n.id === item.id);
+                        setTabDir(nextIdx >= prevIdx ? 1 : -1);
                         SoundFX.tap();
                         setActiveTab(item.id);
                       }
@@ -4017,7 +3986,7 @@ export default function App() {
               })}
             </nav>
           )}
-        </div>
+        </motion.div>
 
       {/* Player Create / Edit Modal */}
       <Modal

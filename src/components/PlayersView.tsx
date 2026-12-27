@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Award, BarChart2, ChevronRight, Cloud, Pencil, Plus, Smartphone, Trash2 } from 'lucide-react';
+import { Award, BarChart2, Pencil, Plus, Smartphone, Trash2 } from 'lucide-react';
 import { getUnlockedBadgeCount } from '../achievements';
 import { getInitials } from '../engine';
 import type { HeatmapFilterMode, MatchHistoryItem, PlayerProfile, PreferredDouble } from '../types';
@@ -28,8 +28,8 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
   defaultPlayerId,
   onSetDefaultPlayer,
   clubName,
-  clubCode,
-  onOpenClubSync,
+  clubCode: _clubCode,
+  onOpenClubSync: _onOpenClubSync,
   onAddPlayer,
   onEditPlayer,
   onDeletePlayer,
@@ -64,43 +64,6 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
           Add Player
         </motion.button>
       </div>
-
-      {onOpenClubSync && (
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.985 }}
-          onClick={onOpenClubSync}
-          className={`w-full surface-card rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-left border transition-colors ${
-            clubName ? 'border-emerald-500/35' : 'border-white/[0.08]'
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                clubName ? 'bg-emerald-500/15 text-emerald-400' : 'surface-inset text-zinc-300'
-              }`}
-            >
-              <Cloud className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-white flex items-center gap-2 truncate">
-                <span>{clubName ? clubName : 'Shared Club Sync'}</span>
-                {clubName && clubCode && (
-                  <span className="font-mono-stat text-[11px] accent-text font-black">
-                    {clubCode}
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-zinc-400 truncate">
-                {clubName
-                  ? 'Live synced across mates’ phones · Tap to invite or switch'
-                  : 'Sync players & stats live with mates playing from home'}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
-        </motion.button>
-      )}
 
       <div className="space-y-3">
         {players.map((p, idx) => {

@@ -7,6 +7,8 @@ interface ScoreWormChartProps {
   title?: string;
   showTable?: boolean;
   roundPrefix?: string;
+  compact?: boolean;
+  fill?: boolean;
 }
 
 export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
@@ -14,7 +16,28 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
   title = 'Score Worm',
   showTable = false,
   roundPrefix = 'R',
+  compact = false,
+  fill = false,
 }) => {
+  const plotWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const [fillBox, setFillBox] = React.useState<{ w: number; h: number }>({ w: 360, h: 120 });
+
+  React.useEffect(() => {
+    if (!fill) return;
+    const el = plotWrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(200, Math.round(rect.width));
+      const h = Math.max(76, Math.round(rect.height));
+      setFillBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fill]);
+
   const cleanSeries = series
     .map((s) => ({
       name: s.name || 'Player',
@@ -31,12 +54,12 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
   const maxVal = Math.max(10, ...allVals);
   const span = Math.max(1, maxVal - minVal);
 
-  const width = 360;
-  const height = 136;
-  const padL = 32;
-  const padR = 10;
-  const padT = 12;
-  const padB = 22;
+  const width = fill ? fillBox.w : 360;
+  const height = fill ? fillBox.h : compact ? 92 : 136;
+  const padL = compact && !fill ? 28 : 30;
+  const padR = 12;
+  const padT = fill ? 10 : compact ? 8 : 12;
+  const padB = fill ? 17 : compact ? 16 : 22;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
@@ -45,44 +68,68 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
   const zeroY = yFor(0);
 
   return (
-    <div className="bg-[#0d0d10]/75 border border-white/[0.08] rounded-2xl p-3 space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-zinc-200">{title}</span>
-        <div className="flex flex-wrap items-center gap-2.5">
+    <div
+      className={`bg-[#0d0d10]/75 border border-white/[0.08] ${
+        fill
+          ? 'h-full min-h-0 flex flex-col rounded-xl p-2 gap-1'
+          : compact
+            ? 'rounded-xl p-2 space-y-1'
+            : 'rounded-2xl p-3 space-y-2'
+      }`}
+    >
+      <div className="shrink-0 flex items-center justify-between gap-2 min-w-0">
+        <span className={`${compact && !fill ? 'text-[10px]' : 'text-[11px]'} font-bold text-zinc-200 shrink-0`}>
+          {title}
+        </span>
+        <div className={`flex items-center ${compact || fill ? 'gap-2.5 overflow-x-auto no-scrollbar' : 'flex-wrap gap-2.5'}`}>
           {cleanSeries.map((s) => (
-            <span key={s.name} className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300">
+            <span
+              key={s.name}
+              className={`inline-flex items-center gap-1.5 text-zinc-300 shrink-0 ${
+                compact && !fill ? 'text-[10px]' : 'text-[11px] font-medium'
+              }`}
+            >
               <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
-              <span className="truncate max-w-[96px]">{s.name}</span>
+              <span className={`truncate ${fill ? 'max-w-[82px]' : compact ? 'max-w-[64px]' : 'max-w-[96px]'}`}>
+                {s.name}
+              </span>
             </span>
           ))}
         </div>
       </div>
 
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-auto rounded-xl bg-[#070b13] border border-white/[0.08]"
-        aria-label={title}
+      <div
+        ref={plotWrapRef}
+        className={fill ? 'flex-1 min-h-0 w-full flex' : 'w-full'}
       >
-        {[0, 0.5, 1].map((t) => {
-          const val = Math.round(minVal + t * span);
-          const y = padT + (1 - t) * plotH;
-          return (
-            <g key={t}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={width - padR}
-                y2={y}
-                stroke="#1e293b"
-                strokeWidth="1"
-                strokeDasharray="3 3"
-              />
-              <text x={padL - 5} y={y + 3} textAnchor="end" fill="#64748b" fontSize="8.5" fontWeight="600">
-                {val}
-              </text>
-            </g>
-          );
-        })}
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio={fill ? 'none' : undefined}
+          className={`w-full rounded-lg bg-[#070b13] border border-white/[0.08] ${
+            fill ? 'h-full block' : compact ? 'max-h-[82px]' : 'h-auto rounded-xl'
+          }`}
+          aria-label={title}
+        >
+          {[0, 0.5, 1].map((t) => {
+            const val = Math.round(minVal + t * span);
+            const y = padT + (1 - t) * plotH;
+            return (
+              <g key={t}>
+                <line
+                  x1={padL}
+                  y1={y}
+                  x2={width - padR}
+                  y2={y}
+                  stroke="#1e293b"
+                  strokeWidth="1"
+                  strokeDasharray="3 3"
+                />
+                <text x={padL - 5} y={y + 3} textAnchor="end" fill="#64748b" fontSize={compact ? '8.5' : '9'} fontWeight="600">
+                  {val}
+                </text>
+              </g>
+            );
+          })}
 
         <line x1={padL} y1={zeroY} x2={width - padR} y2={zeroY} stroke="#475569" strokeWidth="1" />
 
@@ -92,10 +139,10 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
             <text
               key={i}
               x={xFor(i)}
-              y={height - 6}
+              y={height - (compact ? 4 : 6)}
               textAnchor="middle"
               fill="#64748b"
-              fontSize="8"
+              fontSize={compact ? '7.5' : '8'}
               fontWeight="600"
             >
               {i === 0 ? 'Start' : `${roundPrefix}${i}`}
@@ -134,7 +181,8 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
 
       {showTable && maxLen > 1 && (
         <div className="overflow-x-auto pt-1">

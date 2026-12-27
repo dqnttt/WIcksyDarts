@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeftRight, Bot, ChevronDown, Crown, Flame, RotateCcw, TrendingUp } from 'lucide-react';
+import { ArrowLeftRight, Bot, Crown, Flame, RotateCcw, TrendingUp } from 'lucide-react';
 import { X01_VARIANTS } from '../constants';
 import {
   buildVirtualHeadToHeadPlayer,
@@ -33,34 +33,73 @@ interface StatsViewProps {
   onClearPlayerHeatmap: (playerId: string, mode: HeatmapFilterMode) => void;
 }
 
-const PRIMARY_FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'x01_all', label: 'All X01' },
-  { id: 'x01_301', label: '301' },
-  { id: 'x01_501', label: '501' },
-  { id: 'golf', label: 'Golf' },
-  { id: 'shanghai', label: 'Shanghai' },
-  { id: 'bermuda', label: 'Bermuda' },
+type ParentModeKey =
+  | 'all'
+  | 'x01'
+  | 'golf'
+  | 'cricket'
+  | 'killer'
+  | 'clock'
+  | 'shanghai'
+  | 'bermuda'
+  | 'bobs27'
+  | 'scram'
+  | 'practice';
+
+const PARENT_FILTERS: Array<{ id: ParentModeKey; label: string; defaultFilter: string; supportsCompare: boolean }> = [
+  { id: 'all', label: 'All', defaultFilter: 'all', supportsCompare: true },
+  { id: 'x01', label: 'X01', defaultFilter: 'x01_all', supportsCompare: true },
+  { id: 'golf', label: 'Golf', defaultFilter: 'golf', supportsCompare: true },
+  { id: 'cricket', label: 'Cricket', defaultFilter: 'cricket', supportsCompare: true },
+  { id: 'killer', label: 'Killer', defaultFilter: 'killer', supportsCompare: true },
+  { id: 'clock', label: 'Clock', defaultFilter: 'clock', supportsCompare: true },
+  { id: 'shanghai', label: 'Shanghai', defaultFilter: 'shanghai', supportsCompare: true },
+  { id: 'bermuda', label: 'Bermuda', defaultFilter: 'bermuda', supportsCompare: true },
+  { id: 'bobs27', label: "Bob's 27", defaultFilter: 'bobs27', supportsCompare: true },
+  { id: 'scram', label: 'Scram', defaultFilter: 'scram', supportsCompare: true },
+  { id: 'practice', label: 'Practice', defaultFilter: 'practice', supportsCompare: false },
 ];
 
-const DROPDOWN_X01_FILTERS = X01_VARIANTS.filter((v) => v !== 301 && v !== 501).map((v) => ({
-  id: `x01_${v}`,
-  label: `${v}`,
-}));
+const SUB_MODE_OPTIONS: Partial<Record<ParentModeKey, Array<{ id: string; label: string }>>> = {
+  x01: [
+    { id: 'x01_all', label: 'All X01' },
+    { id: 'x01_501', label: '501' },
+    { id: 'x01_301', label: '301' },
+    ...X01_VARIANTS.filter((v) => v !== 301 && v !== 501).map((v) => ({
+      id: `x01_${v}`,
+      label: `${v}`,
+    })),
+  ],
+  shanghai: [
+    { id: 'shanghai', label: 'All Shanghai' },
+    { id: 'shanghai_7', label: '1–7' },
+    { id: 'shanghai_20', label: '1–20' },
+  ],
+  bermuda: [
+    { id: 'bermuda', label: 'All Bermuda' },
+    { id: 'bermuda_classic', label: '12–20 & Bull' },
+    { id: 'bermuda_extended', label: '1–20 & Bull' },
+  ],
+};
 
-const DROPDOWN_MODE_FILTERS = [
-  { id: 'cricket', label: 'Cricket' },
-  { id: 'killer', label: 'Killer' },
-  { id: 'clock', label: 'Around the Clock' },
-  { id: 'shanghai_7', label: 'Shanghai 1–7' },
-  { id: 'shanghai_20', label: 'Shanghai 1–20' },
-  { id: 'bermuda_classic', label: 'Bermuda 12–20 & Bull' },
-  { id: 'bermuda_extended', label: 'Bermuda 1–20 & Bull' },
-  { id: 'bobs27', label: "Bob's 27" },
-  { id: 'scram', label: 'Scram' },
-];
-
-const ALL_DROPDOWN_FILTERS = [...DROPDOWN_X01_FILTERS, ...DROPDOWN_MODE_FILTERS];
+function getParentMode(filter: string): ParentModeKey {
+  if (filter.startsWith('x01_')) return 'x01';
+  if (filter.startsWith('shanghai')) return 'shanghai';
+  if (filter.startsWith('bermuda')) return 'bermuda';
+  if (
+    filter === 'all' ||
+    filter === 'golf' ||
+    filter === 'cricket' ||
+    filter === 'killer' ||
+    filter === 'clock' ||
+    filter === 'bobs27' ||
+    filter === 'scram' ||
+    filter === 'practice'
+  ) {
+    return filter;
+  }
+  return 'all';
+}
 
 export const StatsView: React.FC<StatsViewProps> = ({
   players,
@@ -86,7 +125,6 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [compareAId, setCompareAId] = useState<string>(players[0]?.id || '');
   const [compareBId, setCompareBId] = useState<string>(players[1]?.id || players[0]?.id || '');
-  const [moreOpen, setMoreOpen] = useState(false);
   const [includeCpu, setIncludeCpu] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem('wicksy_stats_include_cpu');
@@ -95,7 +133,6 @@ export const StatsView: React.FC<StatsViewProps> = ({
       return true;
     }
   });
-  const moreRef = useRef<HTMLDivElement | null>(null);
 
   const toggleIncludeCpu = () => {
     setIncludeCpu((prev) => {
@@ -108,17 +145,6 @@ export const StatsView: React.FC<StatsViewProps> = ({
       return next;
     });
   };
-
-  useEffect(() => {
-    if (!moreOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
-        setMoreOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [moreOpen]);
 
   const cpuMatchCount = useMemo(
     () => history.filter((h) => matchHasCpu(h)).length,
@@ -140,7 +166,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
     [players, includeCpu, effectiveHistory]
   );
 
-  const activeDropdownItem = ALL_DROPDOWN_FILTERS.find((f) => f.id === gameFilter) ?? null;
+  const activeParentMode = getParentMode(gameFilter);
+  const activeSubModes = SUB_MODE_OPTIONS[activeParentMode] ?? null;
 
   const visiblePlayers = useMemo(
     () => effectivePlayers.filter((p) => !hiddenIds.includes(p.id)),
@@ -361,21 +388,18 @@ export const StatsView: React.FC<StatsViewProps> = ({
       </div>
       )}
 
-      {/* Mode Filter Bar + Dropdown Menu (used by Stats, Records & H2H) */}
+      {/* Mode Filter Bar + Inline Sub-Mode Selector (no "More" button) */}
       {(viewMode === 'breakdown' || viewMode === 'records' || viewMode === 'compare') && (
-      <div className="space-y-2 relative" ref={moreRef}>
+      <div className="space-y-2">
         <div className="flex flex-wrap gap-1.5 items-center">
-          {PRIMARY_FILTERS.map((f) => {
-            const active = gameFilter === f.id;
+          {PARENT_FILTERS.filter((f) => viewMode !== 'compare' || f.supportsCompare).map((f) => {
+            const active = activeParentMode === f.id;
             return (
               <motion.button
                 key={f.id}
                 type="button"
                 whileTap={{ scale: 0.94 }}
-                onClick={() => {
-                  setGameFilter(f.id);
-                  setMoreOpen(false);
-                }}
+                onClick={() => setGameFilter(f.defaultFilter)}
                 className={`px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap border min-h-[38px] transition-colors ${
                   active
                     ? 'accent-btn border-transparent'
@@ -386,107 +410,35 @@ export const StatsView: React.FC<StatsViewProps> = ({
               </motion.button>
             );
           })}
-          {(viewMode === 'records' || viewMode === 'breakdown') && (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.94 }}
-              onClick={() => {
-                setGameFilter('practice');
-                setMoreOpen(false);
-              }}
-              className={`px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap border min-h-[38px] transition-colors ${
-                gameFilter === 'practice'
-                  ? 'accent-btn border-transparent'
-                  : 'surface-card text-zinc-300 hover:text-white'
-              }`}
-            >
-              Practice
-            </motion.button>
-          )}
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            onClick={() => setMoreOpen((v) => !v)}
-            aria-expanded={moreOpen}
-            className={`px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap border min-h-[38px] inline-flex items-center gap-1 transition-colors ${
-              activeDropdownItem
-                ? 'accent-btn border-transparent'
-                : moreOpen
-                  ? 'bg-[#1f1f26] text-white border-white/20'
-                  : 'surface-card text-zinc-300 hover:text-white'
-            }`}
-          >
-            <span>{activeDropdownItem ? activeDropdownItem.label : 'More'}</span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform ${moreOpen ? 'rotate-180' : ''}`}
-            />
-          </motion.button>
         </div>
 
-        <AnimatePresence>
-          {moreOpen && (
+        <AnimatePresence mode="wait">
+          {activeSubModes && (
             <motion.div
-              initial={{ opacity: 0, y: -6, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.98 }}
+              key={activeParentMode}
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute left-0 right-0 z-20 rounded-xl bg-[#16161b]/98 backdrop-blur-xl border border-white/12 shadow-2xl p-3 space-y-3"
+              className="surface-inset rounded-xl p-2 flex gap-1.5 overflow-x-auto no-scrollbar"
             >
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-zinc-400 px-0.5">
-                  Other Modes
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {DROPDOWN_MODE_FILTERS.map((f) => {
-                    const active = gameFilter === f.id;
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => {
-                          setGameFilter(f.id);
-                          setMoreOpen(false);
-                        }}
-                        className={`px-3 py-2 rounded-lg text-xs font-bold border text-left transition-colors min-h-[38px] ${
-                          active
-                            ? 'accent-soft accent-text border-current'
-                            : 'surface-inset text-zinc-200 hover:border-white/20'
-                        }`}
-                      >
-                        {f.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-1.5 pt-2.5 hairline-t">
-                <div className="text-[11px] font-semibold text-zinc-400 px-0.5">
-                  More X01 Variants
-                </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {DROPDOWN_X01_FILTERS.map((f) => {
-                    const active = gameFilter === f.id;
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => {
-                          setGameFilter(f.id);
-                          setMoreOpen(false);
-                        }}
-                        className={`py-2 rounded-lg text-xs font-bold border text-center font-mono-stat transition-colors min-h-[36px] ${
-                          active
-                            ? 'accent-soft accent-text border-current'
-                            : 'surface-inset text-zinc-300 hover:border-white/20'
-                        }`}
-                      >
-                        {f.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {activeSubModes.map((sub) => {
+                const active = gameFilter === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setGameFilter(sub.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border shrink-0 min-h-[34px] transition-colors ${
+                      active
+                        ? 'accent-soft accent-text border-current'
+                        : 'bg-[#131317] border-white/[0.08] text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                );
+              })}
             </motion.div>
           )}
         </AnimatePresence>

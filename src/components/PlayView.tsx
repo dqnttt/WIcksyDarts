@@ -76,10 +76,11 @@ const PRIMARY_MODES: Array<{ id: GameMode; label: string; desc: string }> = [
   { id: 'golf', label: 'Darts Golf', desc: '18 holes + playoff' },
 ];
 
-const DROPDOWN_MODES: Array<{ id: GameMode; label: string }> = [
+const DROPDOWN_MODES: Array<{ id: GameMode | 'camden'; label: string }> = [
   { id: 'cricket', label: 'Cricket' },
   { id: 'killer', label: 'Killer' },
   ...EXTRA_MODES.map((m) => ({ id: m.id, label: m.label })),
+  { id: 'camden', label: 'The Camden Classic' },
 ];
 
 export const PlayView: React.FC<PlayViewProps> = ({
@@ -117,7 +118,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 }) => {
   const [handicapsOpen, setHandicapsOpen] = React.useState(false);
   const isCamdenActive = setup.mode === 'x01' && Boolean(setup.camdenClassic);
-  const isExtraSelected = DROPDOWN_MODES.some((m) => m.id === setup.mode);
+  const isExtraSelected = isCamdenActive || DROPDOWN_MODES.some((m) => m.id === setup.mode);
   const currentMeta = ALL_MODE_META[setup.mode];
   const throwerCount = setup.selectedPlayerIds.length + (setup.cpuEnabled ? 1 : 0);
   const supportsTeamMode = !isCamdenActive && (setup.mode === 'x01' || setup.mode === 'cricket');
@@ -589,65 +590,34 @@ export const PlayView: React.FC<PlayViewProps> = ({
           })}
         </div>
 
-        {/* Special Yearly Tournament: The Camden Classic */}
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.98 }}
-          onClick={() =>
-            onUpdateSetup({
-              mode: 'x01',
-              camdenClassic: true,
-              x01Score: 501,
-              doubleOut: true,
-              doubleIn: false,
-              legsToWin: 1,
-              setsToWin: 1,
-              teamMode: false,
-              camdenYear: setup.camdenYear || new Date().getFullYear(),
-            })
-          }
-          className={`w-full p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 ${
-            isCamdenActive
-              ? 'bg-gradient-to-r from-amber-950/60 via-amber-900/25 to-[#141418] border-amber-400/75 text-white'
-              : 'surface-inset border-amber-400/25 text-zinc-300 hover:border-amber-400/50'
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                isCamdenActive ? 'bg-amber-400 text-zinc-950' : 'bg-amber-500/15 text-amber-300'
-              }`}
-            >
-              <Crown className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div
-                className={`font-display text-2xl font-black uppercase tracking-tight leading-none truncate ${
-                  isCamdenActive ? 'text-amber-300' : 'text-white'
-                }`}
-              >
-                The Camden Classic
-              </div>
-              <div className="text-[11px] text-zinc-400 mt-1 truncate">
-                501 Double Out · 251 Single Out → Bullseye
-              </div>
-            </div>
-          </div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 shrink-0">
-            {isCamdenActive ? 'Active' : 'Select'}
-          </span>
-        </motion.button>
-
         <select
           aria-label="More game modes"
-          value={isExtraSelected ? setup.mode : ''}
+          value={isCamdenActive ? 'camden' : isExtraSelected ? setup.mode : ''}
           onChange={(e) => {
-            if (e.target.value) onUpdateSetup({ mode: e.target.value as GameMode, camdenClassic: false });
+            const val = e.target.value;
+            if (!val) return;
+            if (val === 'camden') {
+              onUpdateSetup({
+                mode: 'x01',
+                camdenClassic: true,
+                x01Score: 501,
+                doubleOut: true,
+                doubleIn: false,
+                legsToWin: 1,
+                setsToWin: 1,
+                teamMode: false,
+                camdenYear: setup.camdenYear || new Date().getFullYear(),
+              });
+            } else {
+              onUpdateSetup({ mode: val as GameMode, camdenClassic: false });
+            }
           }}
           className={`w-full px-3.5 py-3 rounded-xl bg-[#0d0d10] border text-sm font-semibold min-h-[46px] focus:outline-none ${
-            isExtraSelected
-              ? 'accent-border-solid accent-text'
-              : 'border-white/10 text-zinc-300'
+            isCamdenActive
+              ? 'border-amber-400/75 text-amber-300'
+              : isExtraSelected
+                ? 'accent-border-solid accent-text'
+                : 'border-white/10 text-zinc-300'
           }`}
         >
           <option value="">More games...</option>

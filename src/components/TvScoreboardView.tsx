@@ -212,8 +212,9 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
           (() => {
             const m = match as X01MatchState;
             const active = m.players[m.turnIndex];
+            const dartsLeft = Math.max(1, 3 - m.currentDarts.length) as 1 | 2 | 3;
             const smart = active.opened
-              ? getSmartCheckout(active.score, m.doubleOut, active.preferredDouble ?? 'any')
+              ? getSmartCheckout(active.score, m.doubleOut, active.preferredDouble ?? 'any', dartsLeft)
               : { primary: null, alternative: null, isBogey: false };
             const cols =
               m.players.length <= 2

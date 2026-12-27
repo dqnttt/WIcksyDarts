@@ -135,33 +135,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none pb-2 hairline-b">
           Scoring &amp; Display
         </h2>
-        <div className="space-y-1.5">
-          <div className="text-xs font-semibold text-zinc-400">Default Scoring Input</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                { id: 'keypad', label: 'Keypad' },
-                { id: 'dartboard', label: 'Dartboard' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onUpdateSetting('inputMode', opt.id)}
-                className={`py-2.5 rounded-xl text-xs font-bold border min-h-[42px] transition-colors ${
-                  settings.inputMode === opt.id
-                    ? 'accent-soft accent-text border-current'
-                    : 'surface-inset text-zinc-300'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
 
         {players.length > 0 && (
-          <div className="space-y-1.5 pt-2 hairline-t">
+          <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-400">
               <Smartphone className="w-3.5 h-3.5 accent-text shrink-0" />
               <span>Primary Player (This Phone)</span>
@@ -324,42 +300,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      <section className="surface-card rounded-2xl p-4 space-y-3">
+      <section className="surface-card rounded-2xl p-4 space-y-3.5">
         <div className="flex items-baseline justify-between pb-2 hairline-b">
           <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none">
-            Accent Theme
+            App Theme
           </h2>
           <span className="text-xs font-bold accent-text">
             {THEMES.find((t) => t.id === settings.theme)?.label ?? 'Emerald'}
           </span>
         </div>
-        <div className="grid grid-cols-4 gap-2">
-          {THEMES.map((t) => {
-            const active = settings.theme === t.id;
-            return (
-              <motion.button
-                key={t.id}
-                type="button"
-                whileTap={{ scale: 0.92 }}
-                onClick={() => onUpdateSetting('theme', t.id as ThemeId)}
-                className={`py-2.5 px-1 rounded-xl border flex flex-col items-center gap-1.5 min-h-[64px] transition-colors ${
-                  active
-                    ? 'bg-[#1c1c22] border-white'
-                    : 'surface-inset opacity-80 hover:opacity-100'
-                }`}
-              >
-                <span
-                  className={`w-6 h-6 rounded-md ${
-                    active ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1c1c22]' : ''
+
+        <div className="space-y-2">
+          <div className="text-[11px] font-semibold text-zinc-400">Gradient Themes</div>
+          <div className="grid grid-cols-4 gap-2">
+            {THEMES.filter((t) => t.isGradient).map((t) => {
+              const active = settings.theme === t.id;
+              return (
+                <motion.button
+                  key={t.id}
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => onUpdateSetting('theme', t.id as ThemeId)}
+                  className={`py-2.5 px-1 rounded-xl border flex flex-col items-center gap-1.5 min-h-[64px] transition-colors ${
+                    active
+                      ? 'bg-[#1c1c22] border-white'
+                      : 'surface-inset opacity-85 hover:opacity-100'
                   }`}
-                  style={{ backgroundColor: t.swatch }}
-                />
-                <span className={`text-[11px] font-bold ${active ? 'text-white' : 'text-zinc-300'}`}>
-                  {t.label}
-                </span>
-              </motion.button>
-            );
-          })}
+                >
+                  <span
+                    className={`w-7 h-7 rounded-lg shadow-sm ${
+                      active ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1c1c22]' : ''
+                    }`}
+                    style={{ background: t.swatch }}
+                  />
+                  <span className={`text-[10px] font-bold leading-tight text-center ${active ? 'text-white' : 'text-zinc-300'}`}>
+                    {t.label}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2 pt-2 hairline-t">
+          <div className="text-[11px] font-semibold text-zinc-400">Solid Themes</div>
+          <div className="grid grid-cols-4 gap-2">
+            {THEMES.filter((t) => !t.isGradient).map((t) => {
+              const active = settings.theme === t.id;
+              return (
+                <motion.button
+                  key={t.id}
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => onUpdateSetting('theme', t.id as ThemeId)}
+                  className={`py-2.5 px-1 rounded-xl border flex flex-col items-center gap-1.5 min-h-[64px] transition-colors ${
+                    active
+                      ? 'bg-[#1c1c22] border-white'
+                      : 'surface-inset opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <span
+                    className={`w-6 h-6 rounded-md ${
+                      active ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1c1c22]' : ''
+                    }`}
+                    style={{ background: t.swatch }}
+                  />
+                  <span className={`text-[11px] font-bold ${active ? 'text-white' : 'text-zinc-300'}`}>
+                    {t.label}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

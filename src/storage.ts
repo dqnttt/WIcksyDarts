@@ -295,9 +295,7 @@ export function loadInitialData(): {
     if (rawSettings) {
       const parsed = JSON.parse(rawSettings);
       const merged = { ...DEFAULT_SETTINGS, ...parsed };
-      if (merged.inputMode !== 'keypad' && merged.inputMode !== 'dartboard') {
-        merged.inputMode = 'keypad';
-      }
+      merged.inputMode = 'keypad';
       settings = merged;
     }
   } catch {
@@ -528,9 +526,7 @@ function sanitizeImportedSettings(raw: unknown): Partial<AppSettings> | null {
   if (typeof src.theme === 'string' && VALID_THEME_IDS.has(src.theme)) {
     out.theme = src.theme as ThemeId;
   }
-  if (src.inputMode === 'keypad' || src.inputMode === 'dartboard') {
-    out.inputMode = src.inputMode;
-  } else if (src.inputMode === 'camera') {
+  if (src.inputMode !== undefined) {
     out.inputMode = 'keypad';
   }
   if (typeof src.voiceRate === 'number' && Number.isFinite(src.voiceRate)) {

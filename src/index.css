@@ -187,6 +187,118 @@
   --accent-glow-strong: rgba(148, 163, 184, 0.35);
 }
 
+[data-theme="grad_sunset"] {
+  --accent: #f97316;
+  --accent-hover: #fb923c;
+  --accent-text: #fdba74;
+  --accent-contrast: #1b0706;
+  --accent-gradient: linear-gradient(135deg, #f59e0b 0%, #f97316 48%, #f43f5e 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #fbbf24 0%, #fb923c 48%, #fb7185 100%);
+  --accent-soft: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(244, 63, 94, 0.16));
+  --accent-border: rgba(249, 115, 22, 0.55);
+  --accent-glow: rgba(245, 158, 11, 0.26);
+  --accent-glow-2: rgba(244, 63, 94, 0.22);
+  --accent-glow-strong: rgba(244, 63, 94, 0.45);
+}
+
+[data-theme="grad_aurora"] {
+  --accent: #06b6d4;
+  --accent-hover: #22d3ee;
+  --accent-text: #67e8f9;
+  --accent-contrast: #031518;
+  --accent-gradient: linear-gradient(135deg, #10b981 0%, #06b6d4 52%, #6366f1 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #34d399 0%, #22d3ee 52%, #818cf8 100%);
+  --accent-soft: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(99, 102, 241, 0.16));
+  --accent-border: rgba(6, 182, 212, 0.55);
+  --accent-glow: rgba(16, 185, 129, 0.26);
+  --accent-glow-2: rgba(99, 102, 241, 0.22);
+  --accent-glow-strong: rgba(6, 182, 212, 0.46);
+}
+
+[data-theme="grad_electric"] {
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-text: #93c5fd;
+  --accent-contrast: #020e22;
+  --accent-gradient: linear-gradient(135deg, #06b6d4 0%, #3b82f6 50%, #8b5cf6 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #22d3ee 0%, #60a5fa 50%, #a78bfa 100%);
+  --accent-soft: linear-gradient(135deg, rgba(6, 182, 212, 0.18), rgba(139, 92, 246, 0.18));
+  --accent-border: rgba(59, 130, 246, 0.58);
+  --accent-glow: rgba(6, 182, 212, 0.25);
+  --accent-glow-2: rgba(139, 92, 246, 0.24);
+  --accent-glow-strong: rgba(59, 130, 246, 0.48);
+}
+
+[data-theme="grad_synth"] {
+  --accent: #d946ef;
+  --accent-hover: #e879f9;
+  --accent-text: #f0abfc;
+  --accent-contrast: #1b0321;
+  --accent-gradient: linear-gradient(135deg, #8b5cf6 0%, #d946ef 50%, #ec4899 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #a78bfa 0%, #e879f9 50%, #f472b6 100%);
+  --accent-soft: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(236, 72, 153, 0.17));
+  --accent-border: rgba(217, 70, 239, 0.58);
+  --accent-glow: rgba(139, 92, 246, 0.28);
+  --accent-glow-2: rgba(236, 72, 153, 0.24);
+  --accent-glow-strong: rgba(217, 70, 239, 0.48);
+}
+
+[data-theme="grad_inferno"] {
+  --accent: #f97316;
+  --accent-hover: #fb923c;
+  --accent-text: #fed7aa;
+  --accent-contrast: #1b0602;
+  --accent-gradient: linear-gradient(135deg, #ef4444 0%, #f97316 52%, #facc15 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #f87171 0%, #fb923c 52%, #fde047 100%);
+  --accent-soft: linear-gradient(135deg, rgba(239, 68, 68, 0.2), rgba(250, 204, 21, 0.15));
+  --accent-border: rgba(249, 115, 22, 0.58);
+  --accent-glow: rgba(239, 68, 68, 0.27);
+  --accent-glow-2: rgba(250, 204, 21, 0.18);
+  --accent-glow-strong: rgba(249, 115, 22, 0.48);
+}
+
+[data-theme="grad_mint"] {
+  --accent: #14b8a6;
+  --accent-hover: #2dd4bf;
+  --accent-text: #5eead4;
+  --accent-contrast: #061b12;
+  --accent-gradient: linear-gradient(135deg, #84cc16 0%, #10b981 50%, #14b8a6 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #a3e635 0%, #34d399 50%, #2dd4bf 100%);
+  --accent-soft: linear-gradient(135deg, rgba(132, 204, 22, 0.17), rgba(20, 184, 166, 0.17));
+  --accent-border: rgba(16, 185, 129, 0.55);
+  --accent-glow: rgba(132, 204, 22, 0.24);
+  --accent-glow-2: rgba(20, 184, 166, 0.22);
+  --accent-glow-strong: rgba(20, 184, 166, 0.46);
+}
+
+[data-theme="grad_royal"] {
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-text: #fde68a;
+  --accent-contrast: #1a0f02;
+  --accent-gradient: linear-gradient(135deg, #facc15 0%, #f59e0b 48%, #f97316 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #fef08a 0%, #fbbf24 48%, #fb923c 100%);
+  --accent-soft: linear-gradient(135deg, rgba(250, 204, 21, 0.18), rgba(249, 115, 22, 0.16));
+  --accent-border: rgba(245, 158, 11, 0.58);
+  --accent-glow: rgba(250, 204, 21, 0.24);
+  --accent-glow-2: rgba(249, 115, 22, 0.22);
+  --accent-glow-strong: rgba(245, 158, 11, 0.48);
+}
+
+[data-theme="grad_twilight"] {
+  --accent: #a855f7;
+  --accent-hover: #c084fc;
+  --accent-text: #e9d5ff;
+  --accent-contrast: #ffffff;
+  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #f43f5e 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #818cf8 0%, #c084fc 50%, #fb7185 100%);
+  --accent-soft: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(244, 63, 94, 0.17));
+  --accent-border: rgba(168, 85, 247, 0.58);
+  --accent-glow: rgba(99, 102, 241, 0.27);
+  --accent-glow-2: rgba(244, 63, 94, 0.22);
+  --accent-glow-strong: rgba(168, 85, 247, 0.48);
+}
+
 @layer base {
   html,
   body {
@@ -214,16 +326,45 @@
   }
 }
 
+@keyframes ambientAuraPulse {
+  0%, 100% { opacity: 0.85; transform: translate3d(0, 0, 0) scale(1); }
+  50% { opacity: 1; transform: translate3d(0, -6px, 0) scale(1.04); }
+}
+
 .android-backdrop {
   background:
-    radial-gradient(ellipse 60% 38% at 50% 0%, var(--accent-glow) 0%, transparent 62%),
+    radial-gradient(ellipse 60% 38% at 30% 0%, var(--accent-glow) 0%, transparent 62%),
+    radial-gradient(ellipse 52% 32% at 78% 4%, var(--accent-glow-2, transparent) 0%, transparent 62%),
     #060607;
 }
 
 .android-shell {
+  position: relative;
   background:
-    radial-gradient(ellipse 100% 24% at 50% -4%, var(--accent-glow), transparent 68%),
+    radial-gradient(ellipse 95% 24% at 25% -4%, var(--accent-glow), transparent 68%),
+    radial-gradient(ellipse 75% 20% at 88% -2%, var(--accent-glow-2, transparent), transparent 68%),
     #0b0b0d;
+}
+
+.android-shell::before {
+  content: '';
+  position: fixed;
+  top: -120px;
+  left: 50%;
+  width: min(540px, 100vw);
+  height: 260px;
+  margin-left: calc(min(540px, 100vw) / -2);
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 60% 80% at 30% 30%, var(--accent-glow) 0%, transparent 65%),
+    radial-gradient(ellipse 55% 75% at 75% 25%, var(--accent-glow-2, transparent) 0%, transparent 68%);
+  animation: ambientAuraPulse 7s ease-in-out infinite;
+  z-index: 0;
+}
+
+.android-shell > * {
+  position: relative;
+  z-index: 1;
 }
 
 .surface-card {
@@ -231,11 +372,37 @@
   border: 1px solid rgba(255, 255, 255, 0.075);
 }
 
+@keyframes activeTurnGlow {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px var(--accent-border),
+      0 8px 24px -10px var(--accent-glow-strong);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px var(--accent),
+      0 10px 30px -6px var(--accent-glow-strong),
+      0 0 18px -6px var(--accent-glow-2, var(--accent-glow));
+  }
+}
+
 .surface-card-active {
   background:
-    radial-gradient(circle at 100% 0%, var(--accent-glow) 0%, transparent 58%),
-    #15151a;
+    radial-gradient(circle at 96% 0%, var(--accent-glow) 0%, transparent 56%),
+    radial-gradient(circle at 0% 100%, var(--accent-glow-2, transparent) 0%, transparent 58%),
+    #15151b;
   border: 1px solid var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent-border),
+    0 8px 24px -10px var(--accent-glow-strong);
+  animation: activeTurnGlow 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surface-card-active,
+  .android-shell::before {
+    animation: none;
+  }
 }
 
 .surface-key {
@@ -255,13 +422,13 @@
 }
 
 .accent-btn {
-  background: var(--accent);
+  background: var(--accent-gradient, var(--accent));
   color: var(--accent-contrast);
-  box-shadow: 0 8px 20px -10px var(--accent-glow-strong);
+  box-shadow: 0 8px 22px -10px var(--accent-glow-strong);
 }
 
 .accent-btn:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--accent-gradient-hover, var(--accent-hover));
 }
 
 .accent-btn:active:not(:disabled) {
@@ -298,12 +465,12 @@
 }
 
 .accent-bg {
-  background-color: var(--accent);
+  background: var(--accent-gradient, var(--accent));
   color: var(--accent-contrast);
 }
 
 .accent-bg:hover:not(:disabled) {
-  background-color: var(--accent-hover);
+  background: var(--accent-gradient-hover, var(--accent-hover));
 }
 
 .accent-text {
@@ -311,7 +478,7 @@
 }
 
 .accent-soft {
-  background-color: var(--accent-soft);
+  background: var(--accent-soft);
   border-color: var(--accent-border);
 }
 

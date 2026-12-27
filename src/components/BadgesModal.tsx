@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Award, Check, Flame, Lock, Medal, Shield, Trophy } from 'lucide-react';
+import { Award, Check, Flame, Lock, Medal, Shield, Sparkles, Trophy } from 'lucide-react';
 import {
   BADGE_CATEGORIES,
   evaluatePlayerBadges,
@@ -35,6 +35,12 @@ const TIER_STYLES: Record<BadgeTier, { border: string; iconBg: string; iconColor
     iconColor: 'text-yellow-300',
     label: 'Gold',
   },
+  platinum: {
+    border: 'border-violet-400/65',
+    iconBg: 'bg-violet-500/20',
+    iconColor: 'text-violet-300',
+    label: 'Platinum',
+  },
   diamond: {
     border: 'border-cyan-400/65',
     iconBg: 'bg-cyan-500/20',
@@ -46,6 +52,7 @@ const TIER_STYLES: Record<BadgeTier, { border: string; iconBg: string; iconColor
 function TierIcon({ tier, unlocked }: { tier: BadgeTier; unlocked: boolean }) {
   if (!unlocked) return <Lock className="w-4 h-4 text-zinc-500" />;
   if (tier === 'diamond') return <Flame className="w-4 h-4" />;
+  if (tier === 'platinum') return <Sparkles className="w-4 h-4" />;
   if (tier === 'gold') return <Trophy className="w-4 h-4" />;
   if (tier === 'silver') return <Medal className="w-4 h-4" />;
   return <Shield className="w-4 h-4" />;

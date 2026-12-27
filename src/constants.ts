@@ -57,7 +57,7 @@ export const AVATAR_COLORS = [
   '#f8fafc',
 ] as const;
 
-export const THEMES: Array<{ id: ThemeId; label: string; swatch: string }> = [
+export const THEMES: Array<{ id: ThemeId; label: string; swatch: string; isGradient?: boolean }> = [
   { id: 'emerald', label: 'Emerald', swatch: '#10b981' },
   { id: 'lime', label: 'Lime', swatch: '#84cc16' },
   { id: 'teal', label: 'Teal', swatch: '#14b8a6' },
@@ -74,6 +74,14 @@ export const THEMES: Array<{ id: ThemeId; label: string; swatch: string }> = [
   { id: 'gold', label: 'Gold', swatch: '#eab308' },
   { id: 'copper', label: 'Copper', swatch: '#d97706' },
   { id: 'slate', label: 'Silver', swatch: '#94a3b8' },
+  { id: 'grad_sunset', label: 'Sunset', swatch: 'linear-gradient(135deg, #f59e0b, #f43f5e)', isGradient: true },
+  { id: 'grad_aurora', label: 'Aurora', swatch: 'linear-gradient(135deg, #10b981, #06b6d4, #6366f1)', isGradient: true },
+  { id: 'grad_electric', label: 'Electric', swatch: 'linear-gradient(135deg, #06b6d4, #3b82f6, #8b5cf6)', isGradient: true },
+  { id: 'grad_synth', label: 'Synth', swatch: 'linear-gradient(135deg, #8b5cf6, #ec4899)', isGradient: true },
+  { id: 'grad_inferno', label: 'Inferno', swatch: 'linear-gradient(135deg, #ef4444, #f97316, #facc15)', isGradient: true },
+  { id: 'grad_mint', label: 'Neon Mint', swatch: 'linear-gradient(135deg, #84cc16, #14b8a6)', isGradient: true },
+  { id: 'grad_royal', label: 'Royal Gold', swatch: 'linear-gradient(135deg, #facc15, #f97316)', isGradient: true },
+  { id: 'grad_twilight', label: 'Twilight', swatch: 'linear-gradient(135deg, #6366f1, #d946ef, #f43f5e)', isGradient: true },
 ];
 
 export const CPU_DIFFICULTIES: Record<
