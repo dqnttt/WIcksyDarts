@@ -194,6 +194,86 @@ jobs:
               console.log('Locked MainActivity to portrait orientation.');
             }
           }
+
+          const path = require('path');
+          function findFile(dir, targetName) {
+            if (!fs.existsSync(dir)) return null;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                const found = findFile(full, targetName);
+                if (found) return found;
+              } else if (entry.name === targetName) {
+                return full;
+              }
+            }
+            return null;
+          }
+
+          const mainActivityPath = findFile('android/app/src/main/java', 'MainActivity.java');
+          if (mainActivityPath) {
+            let java = fs.readFileSync(mainActivityPath, 'utf8');
+            if (!java.includes('setTextZoom(100)')) {
+              const pkgMatch = java.match(/^\s*package\s+([^;]+);/m);
+              if (pkgMatch && /public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{\s*\}/.test(java)) {
+                java = [
+                  `package ${pkgMatch[1]};`,
+                  '',
+                  'import android.os.Bundle;',
+                  'import com.getcapacitor.BridgeActivity;',
+                  '',
+                  'public class MainActivity extends BridgeActivity {',
+                  '    private void lockWebViewTextZoom() {',
+                  '        if (this.bridge != null && this.bridge.getWebView() != null) {',
+                  '            this.bridge.getWebView().getSettings().setTextZoom(100);',
+                  '        }',
+                  '    }',
+                  '',
+                  '    @Override',
+                  '    public void onCreate(Bundle savedInstanceState) {',
+                  '        super.onCreate(savedInstanceState);',
+                  '        lockWebViewTextZoom();',
+                  '    }',
+                  '',
+                  '    @Override',
+                  '    public void onResume() {',
+                  '        super.onResume();',
+                  '        lockWebViewTextZoom();',
+                  '    }',
+                  '}',
+                  '',
+                ].join('\n');
+                fs.writeFileSync(mainActivityPath, java, 'utf8');
+                console.log('Locked WebView textZoom to 100% in MainActivity.java.');
+              } else if (pkgMatch) {
+                if (!/import\s+android\.os\.Bundle;/.test(java)) {
+                  java = java.replace(/(package\s+[^;]+;)/, '$1\n\nimport android.os.Bundle;');
+                }
+                if (/super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;/.test(java)) {
+                  java = java.replace(
+                    /(super\.onCreate\s*\(\s*savedInstanceState\s*\)\s*;)/,
+                    '$1\n        if (this.bridge != null && this.bridge.getWebView() != null) { this.bridge.getWebView().getSettings().setTextZoom(100); }'
+                  );
+                } else {
+                  java = java.replace(
+                    /(public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{)/,
+                    [
+                      '$1',
+                      '    @Override',
+                      '    public void onCreate(Bundle savedInstanceState) {',
+                      '        super.onCreate(savedInstanceState);',
+                      '        if (this.bridge != null && this.bridge.getWebView() != null) {',
+                      '            this.bridge.getWebView().getSettings().setTextZoom(100);',
+                      '        }',
+                      '    }',
+                    ].join('\n')
+                  );
+                }
+                fs.writeFileSync(mainActivityPath, java, 'utf8');
+                console.log('Injected WebView textZoom lock into existing MainActivity.java.');
+              }
+            }
+          }
           EOF
 
           if [ -f "public/icon-512.png" ]; then

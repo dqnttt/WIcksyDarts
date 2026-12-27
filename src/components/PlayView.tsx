@@ -201,7 +201,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-        className="relative h-44 rounded-2xl overflow-hidden border border-white/10"
+        className="relative min-h-44 rounded-2xl overflow-hidden border border-white/10"
       >
         <img
           src={HERO_IMAGE}
@@ -226,8 +226,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
           )}
         </motion.button>
 
-        <div className="relative h-full p-5 flex flex-col justify-end">
-          <div className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+        <div className="relative min-h-44 p-5 pt-14 flex flex-col justify-end">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-zinc-300">
             <span className="accent-text font-bold">
               {isCamdenActive
                 ? `Camden Classic ${setup.camdenYear || new Date().getFullYear()}`
@@ -240,7 +240,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
               {throwerCount} {throwerCount === 1 ? 'thrower' : 'throwers'}
             </span>
           </div>
-          <h1 className="font-display text-[52px] font-black uppercase tracking-tight text-white leading-[0.88] mt-1">
+          <h1 className="font-display text-[clamp(38px,12vw,52px)] font-black uppercase tracking-tight text-white leading-[0.88] mt-1">
             Wicksy Darts
           </h1>
           <div className="mt-2 flex items-center gap-2 text-xs text-zinc-400">
@@ -530,18 +530,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
           type="button"
           whileTap={{ scale: 0.97 }}
           onClick={onStartMatch}
-          className="col-span-2 py-3.5 rounded-xl accent-btn font-display text-[28px] font-black uppercase tracking-tight leading-none min-h-[56px] inline-flex items-center justify-center gap-2"
+          className="col-span-2 px-2.5 py-3.5 rounded-xl accent-btn font-display text-[clamp(21px,6.4vw,28px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-2 whitespace-nowrap"
         >
-          <Play className="w-5 h-5 fill-current" />
+          <Play className="w-5 h-5 fill-current shrink-0" />
           Start Match
         </motion.button>
         <motion.button
           type="button"
           whileTap={{ scale: 0.96 }}
           onClick={onStartTournament}
-          className="py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-display text-[22px] font-black uppercase tracking-tight leading-none min-h-[56px] inline-flex items-center justify-center gap-1.5 transition-colors"
+          className="px-2 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-display text-[clamp(17px,5vw,22px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
         >
-          <Trophy className="w-4 h-4" />
+          <Trophy className="w-4 h-4 shrink-0" />
           Bracket
         </motion.button>
       </div>
@@ -573,7 +573,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 }`}
               >
                 <div
-                  className={`font-display text-[28px] font-black uppercase tracking-tight leading-none ${
+                  className={`font-display text-[clamp(22px,6.8vw,28px)] font-black uppercase tracking-tight leading-none ${
                     active ? 'accent-text' : 'text-white'
                   }`}
                 >
