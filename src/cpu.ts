@@ -81,6 +81,26 @@ export const CPU_PROFILES: Record<CpuDifficultyId, CpuProfile> = {
     bermudaAvg: 247,
     scramAvg: 195,
   },
+  club: {
+    id: 'club',
+    label: 'Club',
+    archetype: 'Club Ace',
+    tagline: 'Steady trebles · Reliable outs · Smart cover shots',
+    sigmaH: 12.7,
+    sigmaV: 17.6,
+    tacticalIq: 0.7,
+    pressureWobble: 1.07,
+    throwDelayMs: 740,
+    x01Avg: 68,
+    cricketMpr: 2.7,
+    doublePct: 18,
+    golfRel: '-12',
+    clockDarts: 30,
+    shanghai7Avg: 83,
+    bobs27Avg: 77,
+    bermudaAvg: 359,
+    scramAvg: 252,
+  },
   hard: {
     id: 'hard',
     label: 'Hard',
@@ -401,6 +421,11 @@ export function pickCpuGolfDart(
   } else if (profile.id === 'hard') {
     // Hunt Ace on darts 1 & 2 (or anytime Par+ is secured), protect Par on dart 3 if blanked
     aimMult = dartIndex === 2 && !hasBirdie && !hasPar ? 1 : 2;
+  } else if (profile.id === 'club') {
+    // Hunt Ace once Par+ is banked or on dart 1; chase Birdie on dart 2; protect Par on dart 3
+    if (hasBirdie || hasPar) aimMult = 2;
+    else if (dartIndex === 2) aimMult = 1;
+    else aimMult = dartIndex === 0 ? 2 : 3;
   } else if (profile.id === 'medium') {
     // Go for Birdie early, lock Par on dart 3 if blanked, hunt Ace only if Birdie already banked
     if (hasBirdie) aimMult = 2;
@@ -482,6 +507,8 @@ export function pickCpuClockDart(
       aimMult = wanted <= 18 ? 3 : 2;
     } else if (profile.id === 'hard') {
       aimMult = wanted <= 17 ? 3 : 1;
+    } else if (profile.id === 'club') {
+      aimMult = wanted <= 14 ? 3 : 1;
     } else if (profile.id === 'medium' && wanted <= 12 && Math.random() < 0.35) {
       aimMult = 3;
     }

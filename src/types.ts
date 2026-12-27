@@ -33,7 +33,7 @@ export type ThemeId =
   | 'copper'
   | 'slate';
 
-export type CpuDifficultyId = 'easy' | 'medium' | 'hard' | 'pro';
+export type CpuDifficultyId = 'easy' | 'medium' | 'club' | 'hard' | 'pro';
 
 export type SoundPack = 'synth' | 'custom';
 

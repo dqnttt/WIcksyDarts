@@ -1583,7 +1583,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
               className="overflow-hidden"
             >
               <div className="space-y-1.5">
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-5 gap-1">
                   {(Object.keys(CPU_DIFFICULTIES) as CpuDifficultyId[]).map((key) => {
                     const diff = CPU_DIFFICULTIES[key];
                     const active = setup.cpuDifficulty === key;
@@ -1592,7 +1592,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         key={key}
                         type="button"
                         onClick={() => onUpdateSetup({ cpuDifficulty: key })}
-                        className={`py-2 px-1 rounded-lg border text-xs font-bold min-h-[50px] transition-colors ${
+                        className={`py-2 px-0.5 rounded-lg border text-[11px] sm:text-xs font-bold min-h-[50px] transition-colors ${
                           active
                             ? key === 'pro'
                               ? 'bg-amber-400 text-zinc-950 border-amber-300'
@@ -1600,8 +1600,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                             : 'surface-inset text-zinc-300'
                         }`}
                       >
-                        <div>{diff.label}</div>
-                        <div className="font-mono-stat text-[10px] opacity-80">
+                        <div className="truncate">{diff.label}</div>
+                        <div className="font-mono-stat text-[9px] sm:text-[10px] opacity-80 whitespace-nowrap">
                           {getCpuBadgeForMode(key, setup.mode)}
                         </div>
                       </button>
