@@ -224,7 +224,8 @@ jobs:
           fi
           cp "$APK_SRC" "Wicksy Darts.apk"
 
-          NOTES="Wicksy Darts v${NEXT_VER} — supports instant in-app OTA updates (web-bundle.zip) and full APK installs."
+          BUNDLE_SHA256=$(sha256sum "web-bundle.zip" | awk '{print $1}')
+          NOTES="Wicksy Darts v${NEXT_VER} — supports instant in-app OTA updates (web-bundle.zip) and full APK installs. Bundle SHA-256: ${BUNDLE_SHA256}"
           if [ "$HAS_SECRET" != "true" ]; then
             NOTES="${NOTES} (Note: Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades.)"
           fi

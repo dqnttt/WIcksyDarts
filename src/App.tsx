@@ -4499,9 +4499,13 @@ export default function App() {
         {availableUpdate &&
           (() => {
             const canInstantOta =
-              isNativeAndroidApp() && Boolean(availableUpdate.webBundleUrl);
+              isNativeAndroidApp() &&
+              Boolean(availableUpdate.webBundleUrl) &&
+              Boolean(availableUpdate.webBundleChecksum);
             const handleInstantUpdate = async () => {
-              if (!availableUpdate.webBundleUrl || otaUpdating) return;
+              if (!availableUpdate.webBundleUrl || !availableUpdate.webBundleChecksum || otaUpdating) {
+                return;
+              }
               setOtaError(null);
               setOtaProgress(5);
               setOtaUpdating(true);
@@ -4509,6 +4513,7 @@ export default function App() {
                 await applyInAppWebUpdate(
                   availableUpdate.webBundleUrl,
                   availableUpdate.version,
+                  availableUpdate.webBundleChecksum,
                   (pct) => setOtaProgress(pct)
                 );
               } catch (err) {

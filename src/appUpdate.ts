@@ -12,6 +12,7 @@ export interface AppUpdateInfo {
   notes: string;
   downloadUrl: string;
   webBundleUrl?: string;
+  webBundleChecksum?: string;
   publishedAt?: string;
 }
 
@@ -33,10 +34,16 @@ export function notifyOtaReady(): void {
 export async function applyInAppWebUpdate(
   zipUrl: string,
   version: string,
+  checksum: string,
   onProgress?: (percent: number) => void
 ): Promise<void> {
   if (!isNativeAndroidApp()) {
     throw new Error('In-app web updates are only available inside the Android app.');
+  }
+
+  const normalizedChecksum = checksum.replace(/^sha256:/i, '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(normalizedChecksum)) {
+    throw new Error('This update is missing a verification checksum. Tap Download APK below instead.');
   }
 
   let listener: PluginListenerHandle | null = null;
@@ -52,6 +59,7 @@ export async function applyInAppWebUpdate(
     const bundle = await CapacitorUpdater.download({
       url: zipUrl,
       version,
+      checksum: normalizedChecksum,
     });
     onProgress?.(100);
     await listener.remove().catch(() => {});
@@ -203,7 +211,7 @@ export async function checkForAppUpdate(options?: {
       body?: string;
       html_url?: string;
       published_at?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
+      assets?: Array<{ name?: string; browser_download_url?: string; digest?: string | null }>;
     };
 
     const tagName = data.tag_name || '';
@@ -241,6 +249,14 @@ export async function checkForAppUpdate(options?: {
         typeof a.browser_download_url === 'string'
     );
 
+    const rawDigest = typeof zipAsset?.digest === 'string' ? zipAsset.digest : '';
+    const digestMatch = rawDigest.match(/([a-f0-9]{64})/i);
+    const bodyHashMatch =
+      !digestMatch && typeof data.body === 'string'
+        ? data.body.match(/(?:bundle\s*sha-?256|sha256)\s*[:=]\s*([a-f0-9]{64})/i)
+        : null;
+    const webBundleChecksum = (digestMatch?.[1] || bodyHashMatch?.[1] || '').toLowerCase() || undefined;
+
     const downloadUrl =
       apkAsset?.browser_download_url || zipAsset?.browser_download_url || data.html_url || '';
     if (!downloadUrl) {
@@ -263,6 +279,7 @@ export async function checkForAppUpdate(options?: {
         notes: (data.body || '').trim(),
         downloadUrl,
         webBundleUrl: zipAsset?.browser_download_url,
+        webBundleChecksum,
         publishedAt: data.published_at,
       },
     };
