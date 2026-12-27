@@ -168,6 +168,8 @@ export interface AppSettings {
   keepScreenAwake: boolean;
   killerAllowRegainLife: boolean;
   killerSingleKillerOnly: boolean;
+  showTournamentBracket?: boolean;
+  compactScoring?: boolean;
   defaultPlayerId?: string;
 }
 

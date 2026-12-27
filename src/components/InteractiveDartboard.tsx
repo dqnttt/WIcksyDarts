@@ -10,6 +10,7 @@ interface InteractiveDartboardProps {
   highlightTarget?: { sec: number; mult: 1 | 2 | 3 } | null;
   activeTargetsOnly?: number[];
   sizeClass?: string;
+  compact?: boolean;
 }
 
 const CX = 150;
@@ -49,6 +50,7 @@ export const InteractiveDartboard: React.FC<InteractiveDartboardProps> = ({
   highlightTarget = null,
   activeTargetsOnly,
   sizeClass = 'w-full max-w-[330px]',
+  compact = false,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const rippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -122,7 +124,7 @@ export const InteractiveDartboard: React.FC<InteractiveDartboardProps> = ({
     Array.isArray(activeTargetsOnly) && !activeTargetsOnly.includes(sec);
 
   return (
-    <div className="w-full space-y-2.5 flex flex-col items-center">
+    <div className={`w-full ${compact ? 'space-y-1.5' : 'space-y-2.5'} flex flex-col items-center`}>
       <div className={`relative ${sizeClass} aspect-square touch-manipulation select-none`}>
         <svg
           ref={svgRef}
@@ -283,9 +285,11 @@ export const InteractiveDartboard: React.FC<InteractiveDartboardProps> = ({
           type="button"
           whileTap={{ scale: 0.94 }}
           onClick={() => onThrow(0, 1)}
-          className={`${onUndo ? 'col-span-2' : ''} surface-key py-2.5 rounded-xl text-zinc-200 font-bold text-xs min-h-[44px]`}
+          className={`${onUndo ? 'col-span-2' : ''} surface-key rounded-xl text-zinc-200 font-bold text-xs ${
+            compact ? 'py-2 min-h-[38px]' : 'py-2.5 min-h-[44px]'
+          }`}
         >
-          Miss (Outside Board)
+          {compact ? 'Miss' : 'Miss (Outside Board)'}
         </motion.button>
         {onUndo && (
           <motion.button
@@ -293,7 +297,9 @@ export const InteractiveDartboard: React.FC<InteractiveDartboardProps> = ({
             whileTap={{ scale: 0.94 }}
             onClick={onUndo}
             disabled={undoDisabled}
-            className="py-2.5 rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-xs min-h-[44px] disabled:opacity-35 inline-flex items-center justify-center gap-1"
+            className={`rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-xs disabled:opacity-35 inline-flex items-center justify-center gap-1 ${
+              compact ? 'py-2 min-h-[38px]' : 'py-2.5 min-h-[44px]'
+            }`}
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Undo

@@ -7,6 +7,8 @@ import {
   Clock,
   Crosshair,
   Download,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   Save,
   Settings,
@@ -3440,15 +3442,44 @@ export default function App() {
           {/* Sticky Match or Practice Bar */}
           {match ? (
             <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d]/95 backdrop-blur-xl hairline-b">
-              <div className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`px-3 sm:px-4 flex items-center justify-between gap-2 ${
+                  settings.compactScoring !== false ? 'h-12' : 'h-14 sm:gap-3'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
                   <span className="w-1.5 h-5 rounded-full accent-bg shrink-0" aria-hidden="true" />
-                  <span className="font-display text-[25px] font-black uppercase tracking-tight text-white truncate whitespace-nowrap leading-none">
+                  <span className="font-display text-[22px] sm:text-[25px] font-black uppercase tracking-tight text-white truncate whitespace-nowrap leading-none">
                     {matchHeaderLabel}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => {
+                      SoundFX.tap();
+                      updateSettings('compactScoring', settings.compactScoring === false);
+                    }}
+                    aria-label={
+                      settings.compactScoring !== false
+                        ? 'Switch to standard spacing'
+                        : 'Condense scoring layout to fit screen'
+                    }
+                    title={settings.compactScoring !== false ? 'Standard spacing' : 'Fit screen'}
+                    className={`rounded-xl flex items-center justify-center border transition-colors ${
+                      settings.compactScoring !== false
+                        ? 'w-8 h-8 accent-soft accent-text border-current/30'
+                        : 'w-9 h-9 surface-key border-transparent text-zinc-300'
+                    }`}
+                  >
+                    {settings.compactScoring !== false ? (
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Minimize2 className="w-4 h-4" />
+                    )}
+                  </motion.button>
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.9 }}
@@ -3458,7 +3489,9 @@ export default function App() {
                       setMatchStatsOpen(true);
                     }}
                     aria-label="In-match stats"
-                    className="w-9 h-9 rounded-xl surface-key flex items-center justify-center text-zinc-200"
+                    className={`${
+                      settings.compactScoring !== false ? 'w-8 h-8' : 'w-9 h-9'
+                    } rounded-xl surface-key flex items-center justify-center text-zinc-200`}
                   >
                     <BarChart3 className="w-4 h-4 accent-text" />
                   </motion.button>
@@ -3470,7 +3503,9 @@ export default function App() {
                       setCastModalOpen(true);
                     }}
                     aria-label="Cast live scoreboard to TV"
-                    className={`relative w-9 h-9 rounded-xl flex items-center justify-center border transition-colors ${
+                    className={`relative rounded-xl flex items-center justify-center border transition-colors ${
+                      settings.compactScoring !== false ? 'w-8 h-8' : 'w-9 h-9'
+                    } ${
                       tvViewers > 0
                         ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
                         : 'surface-key border-transparent text-zinc-200'
@@ -3486,7 +3521,9 @@ export default function App() {
                     whileTap={{ scale: 0.9 }}
                     onClick={toggleSound}
                     aria-label={settings.soundEnabled ? 'Mute sound' : 'Unmute sound'}
-                    className="w-9 h-9 rounded-xl surface-key flex items-center justify-center text-zinc-300"
+                    className={`${
+                      settings.compactScoring !== false ? 'w-8 h-8' : 'w-9 h-9'
+                    } rounded-xl surface-key flex items-center justify-center text-zinc-300`}
                   >
                     {settings.soundEnabled ? (
                       <Volume2 className="w-4 h-4 accent-text" />
@@ -3498,7 +3535,9 @@ export default function App() {
                     type="button"
                     whileTap={{ scale: 0.92 }}
                     onClick={() => setConfirmQuitOpen(true)}
-                    className="h-9 px-3 rounded-xl bg-rose-950/75 border border-rose-700/55 text-rose-100 text-xs font-bold inline-flex items-center justify-center whitespace-nowrap"
+                    className={`${
+                      settings.compactScoring !== false ? 'h-8 px-2.5' : 'h-9 px-3'
+                    } rounded-xl bg-rose-950/75 border border-rose-700/55 text-rose-100 text-xs font-bold inline-flex items-center justify-center whitespace-nowrap`}
                   >
                     Exit
                   </motion.button>
@@ -3590,9 +3629,13 @@ export default function App() {
           {/* Main Scrollable Viewport */}
           <main
             className={`flex-1 w-full px-3 sm:px-3.5 flex flex-col ${
-              match || activePractice
-                ? 'pt-3 pb-[calc(max(var(--app-safe-bottom),10px)+16px)]'
-                : 'safe-top-gap pb-[calc(76px+max(var(--app-safe-bottom),10px))]'
+              match
+                ? settings.compactScoring !== false
+                  ? 'pt-1.5 pb-[calc(max(var(--app-safe-bottom),6px)+6px)]'
+                  : 'pt-3 pb-[calc(max(var(--app-safe-bottom),10px)+16px)]'
+                : activePractice
+                  ? 'pt-3 pb-[calc(max(var(--app-safe-bottom),10px)+16px)]'
+                  : 'safe-top-gap pb-[calc(76px+max(var(--app-safe-bottom),10px))]'
             }`}
           >
             <AnimatePresence mode="wait">
@@ -3609,6 +3652,7 @@ export default function App() {
                     match={match}
                     shakeKey={shakeKey}
                     inputMode={settings.inputMode}
+                    compact={settings.compactScoring !== false}
                     playerPreferredDoubles={playerPreferredDoubles}
                     onSetInputMode={(mode) => updateSettings('inputMode', mode)}
                     onSetMultiplier={handleSetMultiplier}
@@ -3837,6 +3881,7 @@ export default function App() {
                       onOpenChampionshipHall={handleOpenChampionshipHall}
                       onOpenLogPastCamden={() => setLogPastCamdenOpen(true)}
                       soundEnabled={settings.soundEnabled}
+                      showTournamentBracket={settings.showTournamentBracket !== false}
                       onToggleSound={toggleSound}
                     />
                   ) : activeTab === 'players' ? (

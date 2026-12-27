@@ -202,6 +202,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             active={settings.keepScreenAwake}
             onToggle={() => onUpdateSetting('keepScreenAwake', !settings.keepScreenAwake)}
           />
+          <SwitchRow
+            title="Tournament Bracket"
+            description="Show the Bracket button on the Play screen"
+            active={settings.showTournamentBracket !== false}
+            onToggle={() =>
+              onUpdateSetting('showTournamentBracket', settings.showTournamentBracket === false)
+            }
+          />
+          <SwitchRow
+            title="Fit Screen (No Scroll)"
+            description="Condense scoreboards and controls during scoring so everything stays on one screen"
+            active={settings.compactScoring !== false}
+            onToggle={() =>
+              onUpdateSetting('compactScoring', settings.compactScoring === false)
+            }
+          />
         </div>
         <p className="text-[11px] text-zinc-400 pt-2 hairline-t">
           Checkout finishing doubles are set per player in the <strong className="text-zinc-200">Players</strong> tab.

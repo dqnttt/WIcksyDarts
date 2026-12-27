@@ -67,6 +67,7 @@ interface PlayViewProps {
   onOpenChampionshipHall?: () => void;
   onOpenLogPastCamden?: () => void;
   soundEnabled: boolean;
+  showTournamentBracket?: boolean;
   onToggleSound: () => void;
 }
 
@@ -76,9 +77,9 @@ const PRIMARY_MODES: Array<{ id: GameMode; label: string; desc: string }> = [
 ];
 
 const DROPDOWN_MODES: Array<{ id: GameMode; label: string }> = [
-  { id: 'cricket', label: 'Cricket (20–15 & Bull)' },
-  { id: 'killer', label: 'Killer (Party elimination)' },
-  ...EXTRA_MODES.map((m) => ({ id: m.id, label: `${m.label} (${m.desc})` })),
+  { id: 'cricket', label: 'Cricket' },
+  { id: 'killer', label: 'Killer' },
+  ...EXTRA_MODES.map((m) => ({ id: m.id, label: m.label })),
 ];
 
 export const PlayView: React.FC<PlayViewProps> = ({
@@ -111,6 +112,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   onOpenChampionshipHall,
   onOpenLogPastCamden,
   soundEnabled,
+  showTournamentBracket = true,
   onToggleSound,
 }) => {
   const [handicapsOpen, setHandicapsOpen] = React.useState(false);
@@ -525,25 +527,27 @@ export const PlayView: React.FC<PlayViewProps> = ({
       )}
 
       {/* Primary Launch Deck (thumb-friendly prominent action) */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className={showTournamentBracket ? 'grid grid-cols-3 gap-2' : 'flex'}>
         <motion.button
           type="button"
           whileTap={{ scale: 0.97 }}
           onClick={onStartMatch}
-          className="col-span-2 px-2.5 py-3.5 rounded-xl accent-btn font-display text-[clamp(21px,6.4vw,28px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-2 whitespace-nowrap"
+          className={`${showTournamentBracket ? 'col-span-2' : 'w-full'} px-2.5 py-3.5 rounded-xl accent-btn font-display text-[clamp(21px,6.4vw,28px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-2 whitespace-nowrap`}
         >
           <Play className="w-5 h-5 fill-current shrink-0" />
           Start Match
         </motion.button>
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.96 }}
-          onClick={onStartTournament}
-          className="px-2 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-display text-[clamp(17px,5vw,22px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-        >
-          <Trophy className="w-4 h-4 shrink-0" />
-          Bracket
-        </motion.button>
+        {showTournamentBracket && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            onClick={onStartTournament}
+            className="px-2 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-display text-[clamp(17px,5vw,22px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Trophy className="w-4 h-4 shrink-0" />
+            Bracket
+          </motion.button>
+        )}
       </div>
 
       {/* Format & Rules Console */}
@@ -646,7 +650,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
               : 'border-white/10 text-zinc-300'
           }`}
         >
-          <option value="">More modes (Cricket, Killer, Party...)</option>
+          <option value="">More games...</option>
           {DROPDOWN_MODES.map((em) => (
             <option key={em.id} value={em.id}>
               {em.label}

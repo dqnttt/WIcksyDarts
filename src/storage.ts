@@ -174,6 +174,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keepScreenAwake: true,
   killerAllowRegainLife: true,
   killerSingleKillerOnly: true,
+  showTournamentBracket: true,
+  compactScoring: true,
 };
 
 export function createDefaultPlayers(): PlayerProfile[] {
@@ -513,6 +515,12 @@ function sanitizeImportedSettings(raw: unknown): Partial<AppSettings> | null {
   }
   if (typeof src.killerSingleKillerOnly === 'boolean') {
     out.killerSingleKillerOnly = src.killerSingleKillerOnly;
+  }
+  if (typeof src.showTournamentBracket === 'boolean') {
+    out.showTournamentBracket = src.showTournamentBracket;
+  }
+  if (typeof src.compactScoring === 'boolean') {
+    out.compactScoring = src.compactScoring;
   }
   if (src.soundPack === 'custom') out.soundPack = 'custom';
   else if (src.soundPack === 'synth' || src.soundPack === 'original') out.soundPack = 'synth';
