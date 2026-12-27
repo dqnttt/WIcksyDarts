@@ -323,16 +323,21 @@
   border-color: var(--accent);
 }
 
+:root {
+  --app-safe-top: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --app-safe-bottom: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+}
+
 .safe-top {
-  padding-top: max(env(safe-area-inset-top, 0px), 48px);
+  padding-top: var(--app-safe-top);
 }
 
 .safe-top-gap {
-  padding-top: calc(max(env(safe-area-inset-top, 0px), 58px) + 12px);
+  padding-top: calc(var(--app-safe-top) + 12px);
 }
 
 .safe-bottom {
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
+  padding-bottom: max(var(--app-safe-bottom), 10px);
 }
 
 @keyframes bustShake {

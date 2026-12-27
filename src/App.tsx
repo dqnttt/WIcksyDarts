@@ -3567,8 +3567,8 @@ export default function App() {
                 transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                 className={`fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none w-[92%] max-w-[440px] ${
                   match || activePractice
-                    ? 'top-[calc(max(env(safe-area-inset-top,0px),48px)+64px)]'
-                    : 'top-[calc(max(env(safe-area-inset-top,0px),58px)+10px)]'
+                    ? 'top-[calc(var(--app-safe-top)+64px)]'
+                    : 'top-[calc(var(--app-safe-top)+12px)]'
                 }`}
               >
                 <div
@@ -3591,8 +3591,8 @@ export default function App() {
           <main
             className={`flex-1 w-full px-3 sm:px-3.5 flex flex-col ${
               match || activePractice
-                ? 'pt-3 pb-[calc(max(env(safe-area-inset-bottom,0px),16px)+16px)]'
-                : 'safe-top-gap pb-[calc(76px+max(env(safe-area-inset-bottom,0px),16px))]'
+                ? 'pt-3 pb-[calc(max(var(--app-safe-bottom),10px)+16px)]'
+                : 'safe-top-gap pb-[calc(76px+max(var(--app-safe-bottom),10px))]'
             }`}
           >
             <AnimatePresence mode="wait">

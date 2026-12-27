@@ -139,6 +139,9 @@ jobs:
             appName: 'Wicksy Darts',
             webDir: 'dist',
             plugins: {
+              SystemBars: {
+                insetsHandling: 'css'
+              },
               CapacitorUpdater: {
                 autoUpdate: false,
                 statsUrl: '',
