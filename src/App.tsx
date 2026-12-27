@@ -17,8 +17,11 @@ import {
 } from 'lucide-react';
 import {
   type AppUpdateInfo,
+  applyInAppWebUpdate,
   checkForAppUpdate,
   dismissUpdateVersion,
+  isNativeAndroidApp,
+  notifyOtaReady,
 } from './appUpdate';
 import { APP_VERSION } from './appVersion';
 import { buildCamdenTitle } from './camden';
@@ -209,6 +212,9 @@ export default function App() {
 
   const [showSplash, setShowSplash] = useState<boolean>(() => !isTvStandalone);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [otaUpdating, setOtaUpdating] = useState(false);
+  const [otaProgress, setOtaProgress] = useState(0);
+  const [otaError, setOtaError] = useState<string | null>(null);
 
   const tvRoom = useMemo(() => {
     if (typeof window === 'undefined') return 'main';
@@ -410,6 +416,9 @@ export default function App() {
         ignoreDismissed: manual,
       });
       if (res.status === 'update_available' && res.update) {
+        setOtaUpdating(false);
+        setOtaProgress(0);
+        setOtaError(null);
         setAvailableUpdate(res.update);
         if (manual) showToast(`Update found: v${res.update.version}`);
       } else if (manual) {
@@ -424,6 +433,10 @@ export default function App() {
     },
     [showToast]
   );
+
+  useEffect(() => {
+    notifyOtaReady();
+  }, []);
 
   useEffect(() => {
     if (isTvStandalone) return;
@@ -4420,50 +4433,147 @@ export default function App() {
         onSave={handleSavePastCamden}
       />
 
-      {/* Direct-Download App Update Modal */}
+      {/* Instant In-App / Direct-Download App Update Modal */}
       <Modal
         open={Boolean(availableUpdate)}
-        onClose={() => setAvailableUpdate(null)}
+        onClose={() => {
+          if (otaUpdating) return;
+          setAvailableUpdate(null);
+          setOtaError(null);
+          setOtaProgress(0);
+        }}
         title={availableUpdate ? `Update Available · ${availableUpdate.tagName}` : 'Update Available'}
         subtitle={`Installed: v${APP_VERSION}${availableUpdate ? ` → New: v${availableUpdate.version}` : ''}`}
       >
-        {availableUpdate && (
-          <div className="space-y-4">
-            <div className="surface-inset rounded-2xl p-4 space-y-1.5">
-              <div className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none">
-                {availableUpdate.title}
+        {availableUpdate &&
+          (() => {
+            const canInstantOta =
+              isNativeAndroidApp() && Boolean(availableUpdate.webBundleUrl);
+            const handleInstantUpdate = async () => {
+              if (!availableUpdate.webBundleUrl || otaUpdating) return;
+              setOtaError(null);
+              setOtaProgress(5);
+              setOtaUpdating(true);
+              try {
+                await applyInAppWebUpdate(
+                  availableUpdate.webBundleUrl,
+                  availableUpdate.version,
+                  (pct) => setOtaProgress(pct)
+                );
+              } catch (err) {
+                setOtaUpdating(false);
+                setOtaProgress(0);
+                setOtaError(
+                  err instanceof Error ? err.message : 'Could not install update in-app.'
+                );
+              }
+            };
+
+            return (
+              <div className="space-y-4">
+                <div className="surface-inset rounded-2xl p-4 space-y-1.5">
+                  <div className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none">
+                    {availableUpdate.title}
+                  </div>
+                  <p className="text-xs text-zinc-300 whitespace-pre-wrap leading-relaxed">
+                    {availableUpdate.notes ||
+                      (canInstantOta
+                        ? 'A newer version of Wicksy Darts is ready to apply right inside the app.'
+                        : 'A newer Wicksy Darts APK is ready to download and install right over your current app.')}
+                  </p>
+                </div>
+
+                {otaUpdating ? (
+                  <div className="surface-inset rounded-2xl p-3.5 space-y-2 border border-emerald-500/30">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-emerald-300">
+                        {otaProgress >= 100
+                          ? 'Applying update & reloading...'
+                          : 'Downloading update inside app...'}
+                      </span>
+                      <span className="font-mono-stat text-white tabular-nums">
+                        {otaProgress}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full accent-btn transition-all duration-200"
+                        style={{ width: `${Math.max(6, otaProgress)}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : otaError ? (
+                  <div className="rounded-2xl p-3 bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 leading-relaxed">
+                    {otaError}
+                  </div>
+                ) : canInstantOta ? (
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Tap <strong className="text-zinc-200">Update Now</strong> to download and switch inside Wicksy Darts in seconds — no browser or APK install needed. Your saved stats and players stay intact.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Tap <strong className="text-zinc-200">Download APK</strong> below, open the finished file from your notifications, and tap <strong className="text-zinc-200">Update</strong>. Your saved stats and players stay intact.
+                  </p>
+                )}
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={otaUpdating}
+                    onClick={() => {
+                      dismissUpdateVersion(availableUpdate.version);
+                      setAvailableUpdate(null);
+                      setOtaError(null);
+                    }}
+                    className="px-4 py-3 rounded-xl surface-key text-zinc-300 font-bold text-sm min-h-[48px] disabled:opacity-40"
+                  >
+                    Later
+                  </button>
+                  {canInstantOta && !otaError ? (
+                    <button
+                      type="button"
+                      disabled={otaUpdating}
+                      onClick={() => {
+                        void handleInstantUpdate();
+                      }}
+                      className="flex-1 py-3 rounded-xl accent-btn font-bold text-sm min-h-[48px] inline-flex items-center justify-center gap-2 disabled:opacity-70"
+                    >
+                      <Download className="w-4 h-4" />
+                      {otaUpdating
+                        ? otaProgress >= 100
+                          ? 'Reloading...'
+                          : `Updating ${otaProgress}%`
+                        : 'Update Now'}
+                    </button>
+                  ) : (
+                    <>
+                      {canInstantOta && otaError && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleInstantUpdate();
+                          }}
+                          className="px-4 py-3 rounded-xl surface-key text-white font-bold text-sm min-h-[48px]"
+                        >
+                          Retry
+                        </button>
+                      )}
+                      <a
+                        href={availableUpdate.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setAvailableUpdate(null)}
+                        className="flex-1 py-3 rounded-xl accent-btn font-bold text-sm min-h-[48px] inline-flex items-center justify-center gap-2"
+                      >
+                        <Download className="w-4 h-4" />
+                        Download APK
+                      </a>
+                    </>
+                  )}
+                </div>
               </div>
-              <p className="text-xs text-zinc-300 whitespace-pre-wrap leading-relaxed">
-                {availableUpdate.notes || 'A newer Wicksy Darts APK is ready to download and install right over your current app.'}
-              </p>
-            </div>
-            <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Tap <strong className="text-zinc-200">Download APK</strong> below, open the finished file from your notifications, and tap <strong className="text-zinc-200">Update</strong>. Your saved stats and players stay intact.
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  dismissUpdateVersion(availableUpdate.version);
-                  setAvailableUpdate(null);
-                }}
-                className="px-4 py-3 rounded-xl surface-key text-zinc-300 font-bold text-sm min-h-[48px]"
-              >
-                Later
-              </button>
-              <a
-                href={availableUpdate.downloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setAvailableUpdate(null)}
-                className="flex-1 py-3 rounded-xl accent-btn font-bold text-sm min-h-[48px] inline-flex items-center justify-center gap-2"
-              >
-                <Download className="w-4 h-4" />
-                Download APK
-              </a>
-            </div>
-          </div>
-        )}
+            );
+          })()}
       </Modal>
 
       {/* Optional Fullscreen TV Scoreboard Preview */}

@@ -1,3 +1,5 @@
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { APP_VERSION, DEFAULT_GITHUB_REPO } from './appVersion';
 
 const UPDATE_REPO_STORAGE_KEY = 'wicksy_update_github_repo_v1';
@@ -9,7 +11,64 @@ export interface AppUpdateInfo {
   title: string;
   notes: string;
   downloadUrl: string;
+  webBundleUrl?: string;
   publishedAt?: string;
+}
+
+export function isNativeAndroidApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
+export function notifyOtaReady(): void {
+  if (!isNativeAndroidApp()) return;
+  void CapacitorUpdater.notifyAppReady().catch(() => {
+    // Ignore on older native APKs or non-plugin environments
+  });
+}
+
+export async function applyInAppWebUpdate(
+  zipUrl: string,
+  version: string,
+  onProgress?: (percent: number) => void
+): Promise<void> {
+  if (!isNativeAndroidApp()) {
+    throw new Error('In-app web updates are only available inside the Android app.');
+  }
+
+  let listener: PluginListenerHandle | null = null;
+  try {
+    listener = await CapacitorUpdater.addListener('updaterEvent', (event) => {
+      if (event.type === 'download' && typeof event.data?.percent === 'number') {
+        const clamped = Math.min(100, Math.max(0, Math.round(event.data.percent)));
+        onProgress?.(clamped);
+      }
+    });
+
+    onProgress?.(5);
+    const bundle = await CapacitorUpdater.download({
+      url: zipUrl,
+      version,
+    });
+    onProgress?.(100);
+    await listener.remove().catch(() => {});
+    listener = null;
+
+    // Immediately switches the WebView to the newly downloaded bundle and reloads
+    await CapacitorUpdater.set({ id: bundle.id });
+  } catch (err) {
+    if (listener) {
+      await listener.remove().catch(() => {});
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    if (/not implemented|unimplemented/i.test(rawMsg)) {
+      throw new Error('Your installed APK needs a one-time APK update to enable instant updates.');
+    }
+    throw new Error(rawMsg || 'Failed to download in-app update.');
+  }
 }
 
 export function normalizeGithubRepo(raw: string): string {
@@ -160,22 +219,36 @@ export async function checkForAppUpdate(options?: {
       return { status: 'up_to_date', currentVersion: APP_VERSION, repo };
     }
 
-    const apkAsset = Array.isArray(data.assets)
-      ? data.assets.find(
-          (a) =>
-            typeof a.name === 'string' &&
-            a.name.toLowerCase().endsWith('.apk') &&
-            typeof a.browser_download_url === 'string'
-        )
-      : undefined;
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const zipAsset =
+      assets.find(
+        (a) =>
+          typeof a.name === 'string' &&
+          a.name.toLowerCase() === 'web-bundle.zip' &&
+          typeof a.browser_download_url === 'string'
+      ) ||
+      assets.find(
+        (a) =>
+          typeof a.name === 'string' &&
+          a.name.toLowerCase().endsWith('.zip') &&
+          typeof a.browser_download_url === 'string'
+      );
 
-    const downloadUrl = apkAsset?.browser_download_url || data.html_url || '';
+    const apkAsset = assets.find(
+      (a) =>
+        typeof a.name === 'string' &&
+        a.name.toLowerCase().endsWith('.apk') &&
+        typeof a.browser_download_url === 'string'
+    );
+
+    const downloadUrl =
+      apkAsset?.browser_download_url || zipAsset?.browser_download_url || data.html_url || '';
     if (!downloadUrl) {
       return {
         status: 'error',
         currentVersion: APP_VERSION,
         repo,
-        errorMessage: 'Release found, but no APK download link was attached.',
+        errorMessage: 'Release found, but no update file was attached.',
       };
     }
 
@@ -189,6 +262,7 @@ export async function checkForAppUpdate(options?: {
         title,
         notes: (data.body || '').trim(),
         downloadUrl,
+        webBundleUrl: zipAsset?.browser_download_url,
         publishedAt: data.published_at,
       },
     };

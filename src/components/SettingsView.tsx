@@ -566,7 +566,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </span>
         </div>
         <p className="text-xs text-zinc-400 leading-relaxed">
-          Check a free public GitHub Releases repo for direct APK updates—no server or storage limits.
+          Check your GitHub Releases repo for instant in-app updates (and APK builds)—free with no server limits.
         </p>
         <div className="space-y-1.5">
           <label className="text-xs font-semibold text-zinc-400 block">
