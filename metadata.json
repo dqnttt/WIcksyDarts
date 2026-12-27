@@ -1,0 +1,6 @@
+{
+  "name": "Wicksy Darts",
+  "description": "Multi-mode darts scoring app with X01, Cricket, Darts Golf, Killer, party modes, CPU opponent, tournament brackets, stats, and X01 dartboard heatmaps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

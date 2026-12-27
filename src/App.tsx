@@ -1,0 +1,4483 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
+import {
+  Award,
+  BarChart3,
+  Cast,
+  Clock,
+  Crosshair,
+  Download,
+  RotateCcw,
+  Save,
+  Settings,
+  Trophy,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  type AppUpdateInfo,
+  checkForAppUpdate,
+  dismissUpdateVersion,
+} from './appUpdate';
+import { APP_VERSION } from './appVersion';
+import { buildCamdenTitle } from './camden';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import {
+  type ClubInfo,
+  type ClubMemberInfo,
+  type ClubPlayerDoc,
+  clubPlayerDocToProfile,
+  createSharedClub,
+  deleteClubMatch,
+  deleteClubPlayer,
+  deleteClubPracticeSession,
+  getOrCreateDeviceId,
+  getSavedClubId,
+  getSavedDeviceName,
+  joinSharedClub,
+  leaveSharedClub,
+  normalizeClubCodeInput,
+  pushLocalDataToClub,
+  reassignClubPracticePlayer,
+  sanitizeId,
+  saveActiveClubId,
+  saveDeviceName,
+  uploadClubMatch,
+  uploadClubPracticeSession,
+  upsertClubPlayer,
+} from './clubSync';
+import { ClubSyncModal } from './components/ClubSyncModal';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { getNewlyUnlockedBadges } from './achievements';
+import { normalizeAnnouncerVoice, SoundFX, VoiceCaller } from './audio';
+import { ALL_DOUBLE_OPTIONS } from './checkouts';
+import { CastTvModal } from './components/CastTvModal';
+import { CelebrationBurst, CelebrationOverlay } from './components/CelebrationOverlay';
+import { HistoryView } from './components/HistoryView';
+import { LaunchSplash } from './components/LaunchSplash';
+import { LogPastCamdenModal } from './components/LogPastCamdenModal';
+import { MatchStatsDrawer } from './components/MatchStatsDrawer';
+import { MatchView } from './components/MatchView';
+import { Modal } from './components/Modal';
+import { PlayersView } from './components/PlayersView';
+import { PlayView } from './components/PlayView';
+import { PracticeArena } from './components/PracticeArena';
+import { SettingsView } from './components/SettingsView';
+import { StatsView } from './components/StatsView';
+import { TvScoreboardView } from './components/TvScoreboardView';
+import {
+  type ActivePracticeConfig,
+  clearPracticeHistoryFromStore,
+  computePracticeBestsFromSessions,
+  deletePracticeSessionFromStore,
+  deleteSavedPracticeFromStore,
+  isActivePracticeKind,
+  loadActivePracticeDraft,
+  loadPracticeStore,
+  persistActivePracticeDraft,
+  type PracticeSessionRecord,
+  type PracticeStore,
+  reassignPracticeSessionPlayer,
+  recordPracticeSession,
+  savePracticeProgressToStore,
+  type SavedPracticeEntry,
+} from './practice';
+import { useWakeLock } from './hooks/useWakeLock';
+import {
+  ALL_MODE_META,
+  AVATAR_COLORS,
+  CHECKOUTS,
+  isHeatmapMode,
+  STORAGE_KEYS,
+} from './constants';
+import {
+  advanceTournamentWithWinner,
+  buildVirtualPlayerFromHistory,
+  createMatchState,
+  createTournament,
+  formatGolfRel,
+  getActiveThrowerName,
+  getGolfActivePlayers,
+  getHeatmapModeLabel,
+  getSavedGameLabel,
+  mergeHitMaps,
+  recordDartToHitMap,
+} from './engine';
+import {
+  getCpuProfile,
+  pickCpuBermudaDart,
+  pickCpuBobs27Dart,
+  pickCpuClockDart,
+  pickCpuCricketDart,
+  pickCpuGolfDart,
+  pickCpuGolfHoleStrokes,
+  pickCpuKillerDart,
+  pickCpuScramDart,
+  pickCpuShanghaiDart,
+  pickCpuX01Dart,
+} from './cpu';
+import {
+  createEmptyHitMap,
+  createEmptyStats,
+  ensurePlayerSchema,
+  exportBackupJson,
+  loadInitialData,
+  mergeBackupData,
+  parseBackupPayload,
+  persistActiveMatch,
+  persistHistory,
+  persistPlayers,
+  persistSavedGames,
+  persistSettings,
+  vaultRead,
+} from './storage';
+import type {
+  AppSettings,
+  CricketMatchState,
+  ExtraMatchState,
+  GolfMatchState,
+  HeatmapFilterMode,
+  HistoryScoreboardRow,
+  KillerMatchState,
+  MatchHistoryItem,
+  MatchSetup,
+  MatchState,
+  MatchVictoryPayload,
+  PlayerProfile,
+  PreferredDouble,
+  SavedGameEntry,
+  TabId,
+  TournamentState,
+  TvCastPayload,
+  X01MatchState,
+} from './types';
+
+const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'play', label: 'Play', icon: Crosshair },
+  { id: 'players', label: 'Players', icon: Users },
+  { id: 'stats', label: 'Stats', icon: BarChart3 },
+  { id: 'history', label: 'History', icon: Clock },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
+export default function App() {
+  const initialRef = useRef<ReturnType<typeof loadInitialData> | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = loadInitialData();
+  }
+
+  const [players, setPlayers] = useState<PlayerProfile[]>(initialRef.current.players);
+  const [history, setHistory] = useState<MatchHistoryItem[]>(initialRef.current.history);
+  const [savedGames, setSavedGames] = useState<SavedGameEntry[]>(initialRef.current.savedGames);
+  const [settings, setSettings] = useState<AppSettings>(initialRef.current.settings);
+  const [match, setMatch] = useState<MatchState | null>(initialRef.current.activeMatch);
+  const [activeTab, setActiveTab] = useState<TabId>('play');
+  const [historyScope, setHistoryScope] = useState<'matches' | 'practice'>('matches');
+  const [statsOpenHallToken, setStatsOpenHallToken] = useState<number>(0);
+  const [logPastCamdenOpen, setLogPastCamdenOpen] = useState<boolean>(false);
+  const [playHubTab, setPlayHubTab] = useState<'match' | 'practice'>('match');
+  const [practiceStore, setPracticeStore] = useState<PracticeStore>(() => loadPracticeStore());
+  const [activePractice, setActivePractice] = useState<{
+    id: number;
+    saveId: string;
+    config: ActivePracticeConfig;
+    initialSave?: SavedPracticeEntry | null;
+  } | null>(() => {
+    if (initialRef.current?.activeMatch) return null;
+    const draft = loadActivePracticeDraft();
+    if (!draft) return null;
+    return {
+      id: Date.now(),
+      saveId: draft.id,
+      config: draft.config,
+      initialSave: draft,
+    };
+  });
+  const livePracticeDraftRef = useRef<SavedPracticeEntry | null>(
+    !initialRef.current?.activeMatch ? loadActivePracticeDraft() : null
+  );
+  const [hasLivePracticeProgress, setHasLivePracticeProgress] = useState<boolean>(() =>
+    Boolean(!initialRef.current?.activeMatch && loadActivePracticeDraft())
+  );
+  const [tournament, setTournament] = useState<TournamentState | null>(null);
+
+  const isTvStandalone = useMemo(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'tv',
+    []
+  );
+
+  const [showSplash, setShowSplash] = useState<boolean>(() => !isTvStandalone);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+
+  const tvRoom = useMemo(() => {
+    if (typeof window === 'undefined') return 'main';
+    const paramRoom = new URLSearchParams(window.location.search).get('room')?.trim().toLowerCase();
+    if (paramRoom && /^[a-z0-9_-]{1,24}$/.test(paramRoom)) return paramRoom;
+    try {
+      const saved = window.localStorage.getItem('wicksy_tv_room');
+      if (saved && /^[a-z0-9_-]{1,24}$/.test(saved)) return saved;
+      const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+      let code = '';
+      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      window.localStorage.setItem('wicksy_tv_room', code);
+      return code;
+    } catch {
+      return 'main';
+    }
+  }, []);
+
+  const [setup, setSetup] = useState<MatchSetup>(() => ({
+    mode: 'x01',
+    clockBullDoubleOnly: false,
+    clockDoubleTripleSkips: true,
+    shanghaiMaxRounds: 7,
+    x01Score: 501,
+    doubleOut: true,
+    doubleIn: false,
+    legsToWin: 1,
+    setsToWin: 1,
+    golfInputMode: 'hole',
+    killerLives: 3,
+    cpuEnabled: false,
+    cpuDifficulty: 'medium',
+    selectedPlayerIds: initialRef.current!.players.slice(0, 2).map((p) => p.id),
+    x01Handicaps: {},
+    cricketHandicaps: {},
+    killerHandicaps: {},
+    golfHandicaps: {},
+    clockHandicaps: {},
+    shanghaiHandicaps: {},
+    bobs27Handicaps: {},
+    bermudaHandicaps: {},
+    scramHandicaps: {},
+    teamMode: false,
+    teamNames: ['Team 1', 'Team 2'],
+    teamAssignments: {},
+    rematchAlternateStarter: true,
+    camdenClassic: false,
+    camdenYear: new Date().getFullYear(),
+    camdenBull25Allowed: false,
+    camdenTiers: {},
+  }));
+
+  const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
+  const [burst, setBurst] = useState<CelebrationBurst | null>(null);
+  const [shakeKey, setShakeKey] = useState(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cpuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Modals
+  const [playerModal, setPlayerModal] = useState<{ open: boolean; editing: PlayerProfile | null }>({
+    open: false,
+    editing: null,
+  });
+  const [playerNameInput, setPlayerNameInput] = useState('');
+  const [playerColorInput, setPlayerColorInput] = useState<string>(AVATAR_COLORS[0]);
+  const [playerDoubleInput, setPlayerDoubleInput] = useState<PreferredDouble>('any');
+
+  const [confirmDeletePlayer, setConfirmDeletePlayer] = useState<PlayerProfile | null>(null);
+  const [confirmQuitOpen, setConfirmQuitOpen] = useState(false);
+  const [confirmPracticeQuitOpen, setConfirmPracticeQuitOpen] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [confirmClearPractice, setConfirmClearPractice] = useState(false);
+  const [practiceSwitchOpen, setPracticeSwitchOpen] = useState(false);
+  const [confirmResetStats, setConfirmResetStats] = useState(false);
+  const [victory, setVictory] = useState<MatchVictoryPayload | null>(null);
+  const [matchStatsOpen, setMatchStatsOpen] = useState(false);
+  const [matchStatsFocusId, setMatchStatsFocusId] = useState<string | null>(null);
+  const [tvOverlayOpen, setTvOverlayOpen] = useState(false);
+  const [castModalOpen, setCastModalOpen] = useState(false);
+  const [tvViewers, setTvViewers] = useState(0);
+  const [tvPayload, setTvPayload] = useState<TvCastPayload>({
+    updatedAt: 0,
+    label: 'Wicksy Darts',
+    match: null,
+    recentWinner: null,
+  });
+  const [tvRecentWinner, setTvRecentWinner] = useState<{
+    name: string;
+    color: string;
+    summary: string;
+    mode: string;
+  } | null>(null);
+  const lastMatchOrderRef = useRef<string[]>([]);
+  const lastFinishRollbackRef = useRef<{
+    historyEntryId: string;
+    prevPlayers: PlayerProfile[];
+    prevHistory: MatchHistoryItem[];
+    prevSavedGames: SavedGameEntry[];
+    prevTournament: TournamentState | null;
+    clubId: string | null;
+    uploadPromise: Promise<void> | null;
+    cancelled?: boolean;
+  } | null>(null);
+  const lastPracticeRollbackRef = useRef<{
+    sessionId: string;
+    prevStore: PracticeStore;
+    clubId: string | null;
+    uploadPromise: Promise<void> | null;
+    cancelled?: boolean;
+  } | null>(null);
+  const tvSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tvChannelRef = useRef<BroadcastChannel | null>(null);
+
+  // Account-free Shared Club Sync state (backed by local device ID + Firestore club code)
+  const deviceId = useMemo(() => getOrCreateDeviceId(), []);
+  const [deviceName, setDeviceName] = useState<string>(() => getSavedDeviceName());
+  const [activeClubId, setActiveClubId] = useState<string>(() => getSavedClubId());
+  const [activeClub, setActiveClub] = useState<ClubInfo | null>(null);
+  const [clubMembers, setClubMembers] = useState<ClubMemberInfo[]>([]);
+  const [clubPlayerDocs, setClubPlayerDocs] = useState<ClubPlayerDoc[]>([]);
+  const [clubMatches, setClubMatches] = useState<Array<MatchHistoryItem & { recordedByUid?: string }>>([]);
+  const [clubPracticeSessions, setClubPracticeSessions] = useState<
+    Array<PracticeSessionRecord & { recordedByUid?: string }>
+  >([]);
+  const [clubLoaded, setClubLoaded] = useState(false);
+  const [clubSyncOpen, setClubSyncOpen] = useState(false);
+  const [clubBusy, setClubBusy] = useState(false);
+  const [pendingClubCode, setPendingClubCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const raw = new URLSearchParams(window.location.search).get('club');
+    return raw ? normalizeClubCodeInput(raw) : '';
+  });
+
+  const isClubMode = Boolean(activeClubId && activeClub && clubLoaded);
+
+  const syncedClubPlayers = useMemo(
+    () =>
+      clubPlayerDocs.map((cp) =>
+        buildVirtualPlayerFromHistory(clubPlayerDocToProfile(cp), clubMatches)
+      ),
+    [clubPlayerDocs, clubMatches]
+  );
+
+  const activePlayers = isClubMode ? syncedClubPlayers : players;
+  const activeHistory = isClubMode ? clubMatches : history;
+  const activePracticeSessions = useMemo(
+    () =>
+      (isClubMode ? clubPracticeSessions : practiceStore.sessions).filter((s) =>
+        isActivePracticeKind(s.kind)
+      ),
+    [isClubMode, clubPracticeSessions, practiceStore.sessions]
+  );
+  const activePracticeBestsByPlayer = useMemo(
+    () => computePracticeBestsFromSessions(activePracticeSessions),
+    [activePracticeSessions]
+  );
+  const activePracticeStoreView = useMemo<PracticeStore>(
+    () => ({
+      sessions: activePracticeSessions,
+      bestsByPlayer: activePracticeBestsByPlayer,
+      savedPractices: practiceStore.savedPractices ?? [],
+    }),
+    [activePracticeSessions, activePracticeBestsByPlayer, practiceStore.savedPractices]
+  );
+
+  // Refs for latest state inside CPU timer callbacks & match completion handlers
+  const matchRef = useRef<MatchState | null>(match);
+  matchRef.current = match;
+  const playersRef = useRef<PlayerProfile[]>(activePlayers);
+  playersRef.current = activePlayers;
+  const historyRef = useRef<MatchHistoryItem[]>(activeHistory);
+  historyRef.current = activeHistory;
+  const savedGamesRef = useRef<SavedGameEntry[]>(savedGames);
+  savedGamesRef.current = savedGames;
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const tournamentRef = useRef<TournamentState | null>(tournament);
+  tournamentRef.current = tournament;
+  const isClubModeRef = useRef(isClubMode);
+  isClubModeRef.current = isClubMode;
+  const activeClubIdRef = useRef(activeClubId);
+  activeClubIdRef.current = activeClubId;
+  const deviceIdRef = useRef(deviceId);
+  deviceIdRef.current = deviceId;
+  const practiceStoreRef = useRef(practiceStore);
+  practiceStoreRef.current = practiceStore;
+
+  const showToast = useCallback((msg: string, isError = false) => {
+    setToast({ msg, isError });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  const runUpdateCheck = useCallback(
+    async (manual = false, repoOverride?: string) => {
+      const res = await checkForAppUpdate({
+        repoOverride,
+        ignoreDismissed: manual,
+      });
+      if (res.status === 'update_available' && res.update) {
+        setAvailableUpdate(res.update);
+        if (manual) showToast(`Update found: v${res.update.version}`);
+      } else if (manual) {
+        if (res.status === 'unconfigured') {
+          showToast('Enter a GitHub repo (e.g. user/repo) first', true);
+        } else if (res.status === 'error') {
+          showToast(res.errorMessage || 'Update check failed', true);
+        } else {
+          showToast(`You're up to date (v${APP_VERSION})`);
+        }
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    if (isTvStandalone) return;
+    const t = setTimeout(() => {
+      void runUpdateCheck(false);
+    }, 1800);
+    return () => clearTimeout(t);
+  }, [isTvStandalone, runUpdateCheck]);
+
+  const triggerBurst = useCallback(
+    (headline: string, subtitle?: string, tone: CelebrationBurst['tone'] = 'accent') => {
+      setBurst({ id: Date.now() + Math.floor(Math.random() * 1000), headline, subtitle, tone });
+      if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+      burstTimerRef.current = setTimeout(() => setBurst(null), 1350);
+    },
+    []
+  );
+
+  const triggerShake = useCallback(() => {
+    setShakeKey((k) => k + 1);
+  }, []);
+
+  const handleDeletePracticeSession = useCallback(
+    (id: string) => {
+      if (isClubMode && activeClubId) {
+        deleteClubPracticeSession(activeClubId, id)
+          .then(() => showToast('Practice session deleted from club'))
+          .catch(() => showToast('Could not delete practice session', true));
+        return;
+      }
+      setPracticeStore((prev) => deletePracticeSessionFromStore(prev, id));
+      showToast('Practice session deleted');
+    },
+    [isClubMode, activeClubId, showToast]
+  );
+
+  const handleReassignPracticeSession = useCallback(
+    (sessionId: string, newPlayer: PlayerProfile) => {
+      if (isClubMode && activeClubId) {
+        reassignClubPracticePlayer(activeClubId, sessionId, newPlayer)
+          .then(() => showToast(`Moved practice session to ${newPlayer.name}`))
+          .catch(() => showToast('Could not update player for this session', true));
+        return;
+      }
+      setPracticeStore((prev) => reassignPracticeSessionPlayer(prev, sessionId, newPlayer));
+      showToast(`Moved practice session to ${newPlayer.name}`);
+    },
+    [isClubMode, activeClubId, showToast]
+  );
+
+  const handlePracticeStateChange = useCallback((draft: SavedPracticeEntry | null) => {
+    livePracticeDraftRef.current = draft;
+    setHasLivePracticeProgress(Boolean(draft));
+    persistActivePracticeDraft(draft);
+  }, []);
+
+  const handleSaveAndLeavePractice = useCallback(() => {
+    const draft = livePracticeDraftRef.current;
+    if (draft) {
+      setPracticeStore((prev) => savePracticeProgressToStore(prev, draft));
+      showToast('Practice saved. Resume anytime from Practice.');
+    }
+    livePracticeDraftRef.current = null;
+    setHasLivePracticeProgress(false);
+    persistActivePracticeDraft(null);
+    setActivePractice(null);
+    setConfirmPracticeQuitOpen(false);
+  }, [showToast]);
+
+  const handleAbandonPractice = useCallback(() => {
+    VoiceCaller.clear();
+    if (activePractice?.saveId) {
+      setPracticeStore((prev) => deleteSavedPracticeFromStore(prev, activePractice.saveId));
+    }
+    livePracticeDraftRef.current = null;
+    setHasLivePracticeProgress(false);
+    persistActivePracticeDraft(null);
+    setActivePractice(null);
+    setConfirmPracticeQuitOpen(false);
+    showToast('Practice discarded');
+  }, [activePractice, showToast]);
+
+  const handleExitPracticeTap = useCallback(() => {
+    if (livePracticeDraftRef.current) {
+      setConfirmPracticeQuitOpen(true);
+    } else {
+      livePracticeDraftRef.current = null;
+      setHasLivePracticeProgress(false);
+      persistActivePracticeDraft(null);
+      setActivePractice(null);
+    }
+  }, []);
+
+  const handleResumeSavedPractice = useCallback(
+    (saveId: string) => {
+      const entry = (practiceStore.savedPractices ?? []).find((s) => s.id === saveId);
+      if (!entry) return;
+      SoundFX.tap();
+      livePracticeDraftRef.current = entry;
+      setHasLivePracticeProgress(true);
+      persistActivePracticeDraft(entry);
+      setActivePractice({
+        id: Date.now(),
+        saveId: entry.id,
+        config: entry.config,
+        initialSave: entry,
+      });
+      showToast(`Resumed ${entry.label}`);
+    },
+    [practiceStore.savedPractices, showToast]
+  );
+
+  const handleDeleteSavedPractice = useCallback(
+    (saveId: string) => {
+      setPracticeStore((prev) => deleteSavedPracticeFromStore(prev, saveId));
+      showToast('Saved practice removed');
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+      if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+    };
+  }, []);
+
+  // Open Shared Club modal automatically if opened via ?club=CODE invite link
+  useEffect(() => {
+    if (isTvStandalone || !pendingClubCode) return;
+    setClubSyncOpen(true);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('club')) {
+        url.searchParams.delete('club');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // ignore history update failure
+    }
+  }, [isTvStandalone, pendingClubCode]);
+
+  // Subscribe to active club metadata, members, players, and append-only match log
+  useEffect(() => {
+    if (isTvStandalone || !activeClubId) {
+      setActiveClub(null);
+      setClubMembers([]);
+      setClubPlayerDocs([]);
+      setClubMatches([]);
+      setClubPracticeSessions([]);
+      setClubLoaded(false);
+      return;
+    }
+
+    let clubReady = false;
+    let playersReady = false;
+    const updateReady = () => {
+      if (clubReady && playersReady) setClubLoaded(true);
+    };
+
+    const unsubClub = onSnapshot(
+      doc(db, 'clubs', activeClubId),
+      (snap) => {
+        clubReady = true;
+        if (snap.exists()) {
+          setActiveClub(snap.data() as ClubInfo);
+        } else {
+          setActiveClub(null);
+          saveActiveClubId('');
+          setActiveClubId('');
+        }
+        updateReady();
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.GET, `clubs/${activeClubId}`);
+      }
+    );
+
+    const unsubMembers = onSnapshot(
+      query(collection(db, 'clubs', activeClubId, 'members'), limit(25)),
+      (snap) => {
+        setClubMembers(snap.docs.map((d) => d.data() as ClubMemberInfo));
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `clubs/${activeClubId}/members`);
+      }
+    );
+
+    const unsubPlayers = onSnapshot(
+      query(collection(db, 'clubs', activeClubId, 'players'), limit(50)),
+      (snap) => {
+        playersReady = true;
+        setClubPlayerDocs(snap.docs.map((d) => d.data() as ClubPlayerDoc));
+        updateReady();
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `clubs/${activeClubId}/players`);
+      }
+    );
+
+    const unsubMatches = onSnapshot(
+      query(
+        collection(db, 'clubs', activeClubId, 'matches'),
+        orderBy('timestamp', 'desc'),
+        limit(300)
+      ),
+      (snap) => {
+        setClubMatches(
+          snap.docs.map((d) => d.data() as MatchHistoryItem & { recordedByUid?: string })
+        );
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `clubs/${activeClubId}/matches`);
+      }
+    );
+
+    const unsubPractice = onSnapshot(
+      query(
+        collection(db, 'clubs', activeClubId, 'practiceSessions'),
+        orderBy('timestamp', 'desc'),
+        limit(200)
+      ),
+      (snap) => {
+        setClubPracticeSessions(
+          snap.docs.map((d) => d.data() as PracticeSessionRecord & { recordedByUid?: string })
+        );
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `clubs/${activeClubId}/practiceSessions`);
+      }
+    );
+
+    return () => {
+      unsubClub();
+      unsubMembers();
+      unsubPlayers();
+      unsubMatches();
+      unsubPractice();
+    };
+  }, [isTvStandalone, activeClubId]);
+
+  // Keep selectedPlayerIds valid when switching between local & shared club rosters
+  useEffect(() => {
+    if (activePlayers.length === 0) return;
+    setSetup((prev) => {
+      const validIds = new Set(activePlayers.map((p) => p.id));
+      const kept = prev.selectedPlayerIds.filter((id) => validIds.has(id));
+      if (kept.length === prev.selectedPlayerIds.length && kept.length > 0) return prev;
+      if (kept.length === 0 && prev.selectedPlayerIds.length === 0) return prev;
+      return {
+        ...prev,
+        selectedPlayerIds: kept.length > 0 ? kept : activePlayers.slice(0, 2).map((p) => p.id),
+      };
+    });
+  }, [activePlayers]);
+
+  // Apply theme & audio settings
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', settings.theme || 'emerald');
+    SoundFX.enabled = Boolean(settings.soundEnabled);
+    SoundFX.hapticsEnabled = settings.hapticsEnabled !== false;
+    VoiceCaller.enabled = Boolean(settings.voiceEnabled);
+    VoiceCaller.voiceName = normalizeAnnouncerVoice(settings.voiceName);
+    VoiceCaller.rate = typeof settings.voiceRate === 'number' ? settings.voiceRate : 1.0;
+    VoiceCaller.volume =
+      typeof settings.voiceVolume === 'number' && Number.isFinite(settings.voiceVolume)
+        ? Math.max(0, Math.min(1, settings.voiceVolume))
+        : 1.0;
+    VoiceCaller.pitch = 1.0;
+    VoiceCaller.onError = (message: string) => showToast(message, true);
+    if (!settings.soundEnabled || !settings.voiceEnabled) {
+      VoiceCaller.clear();
+    }
+  }, [settings, showToast]);
+
+  // Persist active match changes
+  useEffect(() => {
+    persistActiveMatch(match);
+  }, [match]);
+
+  // Broadcast live scoreboard state to same-browser tabs & Express TV relay
+  useEffect(() => {
+    if (isTvStandalone) {
+      let active = true;
+      let es: EventSource | null = null;
+      let bc: BroadcastChannel | null = null;
+      const encodedRoom = encodeURIComponent(tvRoom);
+
+      fetch(`./api/tv-state?room=${encodedRoom}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (active && data && typeof data === 'object' && 'updatedAt' in data) {
+            setTvPayload(data as TvCastPayload);
+          }
+        })
+        .catch(() => {});
+
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          bc = new BroadcastChannel(`wicksy_darts_tv_${tvRoom}`);
+          bc.onmessage = (ev) => {
+            if (active && ev.data && typeof ev.data === 'object') {
+              setTvPayload(ev.data as TvCastPayload);
+            }
+          };
+        }
+      } catch {
+        // ignore unsupported BroadcastChannel
+      }
+
+      try {
+        if (typeof EventSource !== 'undefined') {
+          es = new EventSource(`./api/tv-stream?room=${encodedRoom}`);
+          es.onmessage = (ev) => {
+            try {
+              const parsed = JSON.parse(ev.data) as TvCastPayload;
+              if (active && parsed && typeof parsed === 'object') {
+                setTvPayload(parsed);
+              }
+            } catch {
+              // ignore malformed event
+            }
+          };
+        }
+      } catch {
+        // ignore EventSource errors
+      }
+
+      return () => {
+        active = false;
+        es?.close();
+        bc?.close();
+      };
+    }
+
+    if (typeof BroadcastChannel !== 'undefined' && !tvChannelRef.current) {
+      try {
+        tvChannelRef.current = new BroadcastChannel(`wicksy_darts_tv_${tvRoom}`);
+      } catch {
+        // ignore
+      }
+    }
+
+    const label = match
+      ? match.mode === 'x01'
+        ? match.camdenClassic
+          ? buildCamdenTitle(match.camdenYear || new Date().getFullYear())
+          : `${match.startScore} ${match.doubleOut ? 'Double Out' : 'Straight Out'}`
+        : match.mode === 'golf'
+          ? match.playoffMode === 'sudden_death'
+            ? `Golf Sudden Death #${match.suddenDeathRound}`
+            : match.playoffMode === '19_20'
+              ? `Golf Playoff · Hole ${match.currentHole}`
+              : `Darts Golf · Hole ${match.currentHole}`
+          : ALL_MODE_META[match.mode].label
+      : 'Wicksy Darts';
+
+    const payload: TvCastPayload = {
+      updatedAt: Date.now(),
+      label,
+      match: match ? { ...match, undoStack: [] } : null,
+      recentWinner: tvRecentWinner,
+    };
+
+    try {
+      tvChannelRef.current?.postMessage(payload);
+    } catch {
+      // ignore
+    }
+
+    if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
+    tvSyncTimerRef.current = setTimeout(() => {
+      fetch(`./api/tv-state?room=${encodeURIComponent(tvRoom)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
+        })
+        .catch(() => {});
+    }, 180);
+
+    return () => {
+      if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
+    };
+  }, [isTvStandalone, match, tvRecentWinner, tvRoom]);
+
+  // Keep Android display awake during active matches when enabled
+  useWakeLock(Boolean(!isTvStandalone && match && settings.keepScreenAwake));
+
+  // Hydrate from IndexedDB if localStorage was cleared
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const localHasPlayers = Boolean(localStorage.getItem(STORAGE_KEYS.PLAYERS));
+        const localHasHistory = Boolean(localStorage.getItem(STORAGE_KEYS.HISTORY));
+        if (!localHasPlayers) {
+          const vp = await vaultRead<PlayerProfile[]>(STORAGE_KEYS.PLAYERS);
+          if (active && Array.isArray(vp) && vp.length > 0) {
+            const hydrated = vp.map(ensurePlayerSchema);
+            setPlayers(hydrated);
+            localStorage.setItem(STORAGE_KEYS.PLAYERS, JSON.stringify(hydrated));
+          }
+        }
+        if (!localHasHistory) {
+          const vh = await vaultRead<MatchHistoryItem[]>(STORAGE_KEYS.HISTORY);
+          if (active && Array.isArray(vh) && vh.length > 0) {
+            setHistory(vh);
+            localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(vh));
+          }
+        }
+      } catch {
+        // ignore vault read error
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const updateSettings = useCallback(
+    <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
+      setSettings((prev) => {
+        const next = { ...prev, [key]: value };
+        persistSettings(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const toggleSound = useCallback(() => {
+    const nextEnabled = !settingsRef.current.soundEnabled;
+    updateSettings('soundEnabled', nextEnabled);
+    if (nextEnabled) {
+      SoundFX.enabled = true;
+      SoundFX.tap();
+      showToast('Sound effects on');
+    } else {
+      VoiceCaller.clear();
+      showToast('Sound effects muted');
+    }
+  }, [updateSettings, showToast]);
+
+  const finishMatchAndSave = useCallback(
+    (
+      finishedMatch: MatchState,
+      winner: { id: string; name: string; color: string },
+      summaryText: string,
+      extraStatsFn: ((dbP: PlayerProfile, mp: MatchState['players'][number]) => void) | null,
+      perPlayerStatsMap: Record<string, any>,
+      scoreboardRows: HistoryScoreboardRow[],
+      scoreWormSeries?: Array<{ id?: string; name: string; color: string; scoreHistory: number[] }>
+    ) => {
+      if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+      SoundFX.win();
+      VoiceCaller.announceMatchWon(winner.name);
+
+      const prevSavedGames = savedGamesRef.current;
+      const prevPlayers = playersRef.current;
+      const prevHistory = historyRef.current;
+      const prevTournament = tournamentRef.current;
+
+      // Remove from saved games if it was saved earlier
+      const nextSaved = prevSavedGames.filter((g) => g.id !== finishedMatch._saveId);
+      setSavedGames(nextSaved);
+      persistSavedGames(nextSaved);
+      persistActiveMatch(null);
+
+      // Update player career stats (handles both individual players & 2v2 shared teams)
+      const playerHeatmapsSnapshot: Record<string, any> = {};
+      const nextPlayers = playersRef.current.map((p) => {
+        const directMp = finishedMatch.players.find((pl) => pl.id === p.id);
+        const teamMp = !directMp
+          ? finishedMatch.players.find((pl) =>
+              pl.teamMembers?.some((tm) => tm.id === p.id && !tm.isCpu)
+            )
+          : undefined;
+        const mp = directMp || teamMp;
+        if (!mp || (directMp && directMp.isCpu)) return p;
+
+        const clone: PlayerProfile = JSON.parse(JSON.stringify(p));
+        ensurePlayerSchema(clone);
+        clone.gamesPlayed = (clone.gamesPlayed || 0) + 1;
+        if (mp.id === winner.id) {
+          clone.wins = (clone.wins || 0) + 1;
+        }
+        const memberHm = teamMp
+          ? teamMp.teamMembers?.find((tm) => tm.id === p.id)?.hitMap ?? null
+          : mp.hitMap;
+        if (isHeatmapMode(finishedMatch.mode) && memberHm && (memberHm.totalDarts || 0) > 0) {
+          playerHeatmapsSnapshot[p.id] = JSON.parse(JSON.stringify(memberHm));
+          if (finishedMatch.mode === 'x01') {
+            clone.stats.heatmap = mergeHitMaps(clone.stats.heatmap, memberHm);
+          } else {
+            clone.stats.heatmapsByMode = clone.stats.heatmapsByMode ?? {};
+            const existingModeHm = clone.stats.heatmapsByMode[finishedMatch.mode] ?? createEmptyHitMap();
+            clone.stats.heatmapsByMode[finishedMatch.mode] = mergeHitMaps(existingModeHm, memberHm);
+          }
+        }
+        if (extraStatsFn && directMp) {
+          extraStatsFn(clone, directMp);
+        } else if (teamMp) {
+          const isWin = teamMp.id === winner.id;
+          if (finishedMatch.mode === 'x01') {
+            clone.stats.x01.overall.games += 1;
+            if (isWin) clone.stats.x01.overall.wins += 1;
+            const vb = clone.stats.x01.variants[finishedMatch.startScore];
+            if (vb) {
+              vb.games += 1;
+              if (isWin) vb.wins += 1;
+            }
+          } else if (finishedMatch.mode === 'cricket') {
+            clone.stats.cricket.games += 1;
+            if (isWin) clone.stats.cricket.wins += 1;
+          } else if (finishedMatch.mode === 'golf') {
+            clone.stats.golf.rounds += 1;
+            if (isWin) clone.stats.golf.wins += 1;
+          } else if (finishedMatch.mode === 'killer') {
+            clone.stats.killer.games += 1;
+            if (isWin) clone.stats.killer.wins += 1;
+          } else {
+            clone.stats.extraModes.games += 1;
+            if (isWin) clone.stats.extraModes.wins += 1;
+          }
+        }
+        return clone;
+      });
+      const clubModeNow = isClubModeRef.current && Boolean(activeClubIdRef.current);
+      if (!clubModeNow) {
+        setPlayers(nextPlayers);
+        persistPlayers(nextPlayers);
+      }
+
+      // Advance tournament if active
+      let hasNextTournamentMatch = false;
+      const t = tournamentRef.current;
+      if (t && t.activeMatchId && !t.champion) {
+        const nextT = advanceTournamentWithWinner(t, winner);
+        setTournament(nextT);
+        hasNextTournamentMatch = Boolean(!nextT.champion);
+      }
+
+      // Save match history record
+      let title = '';
+      let variant = '';
+      let subMode: number | null = null;
+      if (finishedMatch.mode === 'x01') {
+        if (finishedMatch.camdenClassic) {
+          title = buildCamdenTitle(finishedMatch.camdenYear || new Date().getFullYear());
+          variant = '501';
+          subMode = 501;
+        } else {
+          title = `${finishedMatch.startScore} ${finishedMatch.doubleOut ? 'DO' : 'SO'}`;
+          variant = String(finishedMatch.startScore);
+          subMode = finishedMatch.startScore;
+        }
+      } else if (finishedMatch.mode === 'cricket') {
+        title = 'Cricket';
+        variant = 'cricket';
+      } else if (finishedMatch.mode === 'golf') {
+        title =
+          finishedMatch.playoffMode !== 'regulation'
+            ? 'Darts Golf (Playoff)'
+            : 'Darts Golf (18H)';
+        variant = 'golf';
+        subMode = 18;
+      } else if (finishedMatch.mode === 'killer') {
+        title = 'Killer';
+        variant = 'killer';
+      } else {
+        title = ALL_MODE_META[finishedMatch.mode].label;
+        variant = finishedMatch.mode;
+      }
+
+      const entry: MatchHistoryItem = {
+        id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        mode: finishedMatch.mode,
+        variant,
+        subMode,
+        title,
+        winnerId: winner.id,
+        winnerName: winner.name,
+        participantIds: finishedMatch.players.flatMap((pl) =>
+          pl.teamMembers?.length
+            ? pl.teamMembers.filter((tm) => !tm.isCpu).map((tm) => tm.id)
+            : [pl.id]
+        ),
+        scoreboard: scoreboardRows,
+        perPlayerStats: perPlayerStatsMap,
+        playerHeatmaps: isHeatmapMode(finishedMatch.mode) ? playerHeatmapsSnapshot : {},
+        scoreWormSeries: scoreWormSeries ?? [],
+        summary: summaryText,
+        hasCpu: finishedMatch.players.some(
+          (pl) => pl.isCpu || Boolean(pl.teamMembers?.some((tm) => tm.isCpu))
+        ),
+        date: new Date().toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        ...(finishedMatch.mode === 'x01' && finishedMatch.camdenClassic
+          ? {
+              camdenClassic: true,
+              camdenYear: finishedMatch.camdenYear || new Date().getFullYear(),
+              camdenBull25Allowed: Boolean(finishedMatch.camdenBull25Allowed),
+            }
+          : {}),
+      };
+
+      const nextHistory = [entry, ...historyRef.current].slice(0, 300);
+      const clubIdForRollback =
+        clubModeNow && activeClubIdRef.current ? activeClubIdRef.current : null;
+      const rollbackRecord: NonNullable<typeof lastFinishRollbackRef.current> = {
+        historyEntryId: entry.id,
+        prevPlayers,
+        prevHistory,
+        prevSavedGames,
+        prevTournament,
+        clubId: clubIdForRollback,
+        uploadPromise: null,
+        cancelled: false,
+      };
+      if (clubIdForRollback) {
+        rollbackRecord.uploadPromise = uploadClubMatch(
+          clubIdForRollback,
+          deviceIdRef.current,
+          entry
+        ).catch((err) => {
+          console.error('Club match sync failed:', err);
+          if (rollbackRecord.cancelled) return;
+          setHistory(nextHistory);
+          persistHistory(nextHistory);
+          showToast('Match saved locally; club sync failed', true);
+        });
+      } else {
+        setHistory(nextHistory);
+        persistHistory(nextHistory);
+      }
+
+      lastFinishRollbackRef.current = rollbackRecord;
+
+      // Compute newly unlocked achievement badges across human participants
+      const newBadges: Array<{ playerName: string; title: string; tier: string }> = [];
+      nextPlayers.forEach((afterP) => {
+        const beforeP = prevPlayers.find((bp) => bp.id === afterP.id);
+        if (!beforeP) return;
+        const earned = getNewlyUnlockedBadges(beforeP, afterP, prevHistory, nextHistory);
+        earned.forEach((b) => {
+          newBadges.push({ playerName: afterP.name, title: b.title, tier: b.tier });
+        });
+      });
+
+      const wasTeamMode = Boolean(finishedMatch.players.some((pl) => pl.teamMembers?.length));
+      setTvRecentWinner({
+        name: winner.name,
+        color: winner.color,
+        summary: summaryText,
+        mode:
+          finishedMatch.mode === 'x01' && finishedMatch.camdenClassic
+            ? buildCamdenTitle(finishedMatch.camdenYear || new Date().getFullYear())
+            : ALL_MODE_META[finishedMatch.mode].label,
+      });
+      setMatch({ ...finishedMatch, _finished: true });
+      setVictory({
+        winner,
+        summaryText,
+        hasNextTournamentMatch,
+        newBadges: newBadges.length > 0 ? newBadges : undefined,
+        lastMode: finishedMatch.mode,
+        playerOrderIds: lastMatchOrderRef.current.length > 0
+          ? [...lastMatchOrderRef.current]
+          : finishedMatch.players.flatMap((pl) =>
+              pl.teamMembers?.length
+                ? pl.teamMembers.filter((tm) => !tm.isCpu).map((tm) => tm.id)
+                : pl.isCpu
+                  ? []
+                  : [pl.id]
+            ),
+        wasTeamMode,
+      });
+    },
+    [showToast]
+  );
+
+  // Match Actions
+  const startMatch = useCallback(
+    (overridePlayerIds?: string[], overrideSetupPatch?: Partial<MatchSetup>) => {
+      if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+      VoiceCaller.clear();
+      const effectiveSetup = overrideSetupPatch ? { ...setup, ...overrideSetupPatch } : setup;
+      const created = createMatchState(effectiveSetup, playersRef.current, overridePlayerIds);
+      if ('error' in created) {
+        showToast(created.error, true);
+        return;
+      }
+      lastMatchOrderRef.current = overridePlayerIds
+        ? [...overridePlayerIds]
+        : [...effectiveSetup.selectedPlayerIds];
+      lastFinishRollbackRef.current = null;
+      setTvRecentWinner(null);
+      setVictory(null);
+      setMatch(created);
+    },
+    [setup, showToast]
+  );
+
+  const handleSetMultiplier = useCallback((mult: 1 | 2 | 3) => {
+    SoundFX.tap();
+    setMatch((prev) => {
+      if (!prev || prev.mode === 'golf') return prev;
+      return { ...prev, multiplier: mult };
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+    const curr = matchRef.current;
+    if (!curr || curr.undoStack.length === 0) {
+      showToast('Nothing to undo', true);
+      return;
+    }
+    SoundFX.tap();
+    const restored = JSON.parse(curr.undoStack[curr.undoStack.length - 1]) as MatchState;
+    restored.undoStack = curr.undoStack.slice(0, -1);
+    restored._finished = false;
+    setMatch(restored);
+  }, [showToast]);
+
+  const handleUndoFinish = useCallback(() => {
+    if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+    const curr = matchRef.current;
+    if (!curr || curr.undoStack.length === 0) {
+      showToast('Nothing to undo', true);
+      return;
+    }
+
+    SoundFX.tap();
+    VoiceCaller.clear();
+
+    const rollback = lastFinishRollbackRef.current;
+    lastFinishRollbackRef.current = null;
+
+    if (rollback) {
+      rollback.cancelled = true;
+      if (rollback.clubId) {
+        const clubId = rollback.clubId;
+        const entryId = rollback.historyEntryId;
+        const deleteAfterUpload = () => {
+          deleteClubMatch(clubId, entryId).catch(() => {
+            showToast('Could not remove match from club sync', true);
+          });
+        };
+        if (rollback.uploadPromise) {
+          rollback.uploadPromise.finally(deleteAfterUpload);
+        } else {
+          deleteAfterUpload();
+        }
+        setHistory((prev) => {
+          const next = prev.filter((h) => h.id !== entryId);
+          if (next.length !== prev.length) persistHistory(next);
+          return next;
+        });
+      } else {
+        setPlayers(rollback.prevPlayers);
+        persistPlayers(rollback.prevPlayers);
+        setHistory(rollback.prevHistory);
+        persistHistory(rollback.prevHistory);
+      }
+      setSavedGames(rollback.prevSavedGames);
+      persistSavedGames(rollback.prevSavedGames);
+      if (rollback.prevTournament !== tournamentRef.current) {
+        setTournament(rollback.prevTournament);
+      }
+    }
+
+    setTvRecentWinner(null);
+    setVictory(null);
+    const restored = JSON.parse(curr.undoStack[curr.undoStack.length - 1]) as MatchState;
+    restored.undoStack = curr.undoStack.slice(0, -1);
+    restored._finished = false;
+    setMatch(restored);
+    showToast('Last dart undone — back in game');
+  }, [showToast]);
+
+  const pushSnapshot = (m: MatchState): string[] => {
+    const clone = { ...m, undoStack: [] };
+    const nextStack = [...m.undoStack, JSON.stringify(clone)];
+    return nextStack.length > 50 ? nextStack.slice(nextStack.length - 50) : nextStack;
+  };
+
+  // X01 Handler
+  const handleX01Dart = useCallback(
+    (baseNum: number, forcedMult?: 1 | 2 | 3) => {
+      const curr = matchRef.current;
+      if (!curr || curr.mode !== 'x01' || curr._finished) return;
+
+      const next: X01MatchState = JSON.parse(JSON.stringify(curr));
+      next.undoStack = pushSnapshot(curr);
+
+      const p = next.players[next.turnIndex];
+      const mult: 1 | 2 | 3 = forcedMult ?? (baseNum === 0 ? 1 : next.multiplier);
+
+      p.hitMap = recordDartToHitMap(p.hitMap, baseNum, mult);
+      if (p.teamMembers?.length) {
+        const mIdx = p.activeMemberIdx ?? 0;
+        const member = p.teamMembers[mIdx];
+        if (member) {
+          member.hitMap = recordDartToHitMap(member.hitMap, baseNum, mult);
+        }
+      }
+
+      const scoreBefore = p.score;
+      const points = baseNum * mult;
+      const label =
+        baseNum === 0
+          ? 'MISS'
+          : baseNum === 25
+            ? mult === 2
+              ? 'BULL'
+              : '25'
+            : `${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${baseNum}`;
+      const isDouble = mult === 2;
+
+      const isCamden = Boolean(next.camdenClassic);
+      const isCamden251 = isCamden && p.camdenTier === '251';
+      const effectiveDoubleOut = isCamden251 ? false : next.doubleOut;
+      const isBullHunt = isCamden251 && Boolean(p.camdenBullUnlocked);
+
+      const onFinish =
+        p.opened &&
+        (isBullHunt ||
+          (effectiveDoubleOut
+            ? scoreBefore <= 170 && scoreBefore >= 2 && Boolean(CHECKOUTS[scoreBefore])
+            : scoreBefore <= 180 && scoreBefore >= 1));
+      if (onFinish) p.checkoutAttempts += 1;
+
+      p.dartsThrown += 1;
+      p.legDartsThrown += 1;
+      if (p.dartsThrown <= 9 && !isBullHunt) p.first9Darts += 1;
+
+      const rotateTeamMember = (pl: X01MatchState['players'][number]) => {
+        if (pl.teamMembers && pl.teamMembers.length > 1) {
+          pl.activeMemberIdx = ((pl.activeMemberIdx ?? 0) + 1) % pl.teamMembers.length;
+        }
+      };
+
+      const finishTurn = (turnTotal: number) => {
+        p.lastTurnScore = turnTotal;
+        if (turnTotal > p.bestTurn) p.bestTurn = turnTotal;
+        if (turnTotal === 180) {
+          p.c180 += 1;
+          SoundFX.max180();
+          triggerBurst('180!', p.name, 'gold');
+        } else if (turnTotal >= 140) {
+          p.c140 += 1;
+          SoundFX.crowdCheer('big');
+        } else if (turnTotal >= 100) {
+          p.c100 += 1;
+          SoundFX.crowdCheer('small');
+        } else if (turnTotal >= 60) p.c60 += 1;
+
+        p.scoreHistory.push(p.score);
+        if (!Array.isArray(next.currentLegTurns)) next.currentLegTurns = [];
+        next.currentLegTurns.push({
+          playerId: p.id,
+          playerName: p.teamMembers?.length ? `${p.name} (${getActiveThrowerName(p)})` : p.name,
+          playerColor: p.color,
+          darts: next.currentDarts.map((d) => d.label),
+          total: turnTotal,
+          remaining: p.score,
+          ...(isBullHunt ? { note: 'Bull Hunt' } : {}),
+        });
+        rotateTeamMember(p);
+
+        if (!isBullHunt) {
+          VoiceCaller.announceScore(turnTotal);
+        }
+
+        next.currentDarts = [];
+        next.multiplier = 1;
+        next.turnIndex = (next.turnIndex + 1) % next.players.length;
+        next.turnStartScore = next.players[next.turnIndex].score;
+        next.turnStartOpened = next.players[next.turnIndex].opened;
+      };
+
+      const impactKind =
+        baseNum === 0
+          ? 'miss'
+          : baseNum === 25
+            ? mult === 2
+              ? 'innerBull'
+              : 'outerBull'
+            : mult === 3
+              ? 'triple'
+              : mult === 2
+                ? 'double'
+                : 'single';
+
+      // Helper to finalize a match win (shared between standard X01 and Camden Classic Bull Hunt win)
+      const completeX01Victory = (turnTotal: number, winLabel: string, wonLegDarts: number, wonViaBullHunt: boolean) => {
+        if (isCamden) {
+          p.camdenFinishDart = winLabel;
+        }
+        const avg = ((p.totalPointsScored / Math.max(1, p.dartsThrown)) * 3).toFixed(1);
+        const legsNeeded = next.legsToWin || 1;
+        const setsNeeded = next.setsToWin || 1;
+        const formatTag =
+          legsNeeded > 1 || setsNeeded > 1 ? ` · ${p.setsWon}S / ${p.legsWon}L` : '';
+        const camdenYr = next.camdenYear || new Date().getFullYear();
+
+        const perPlayer: Record<string, any> = {};
+        const scoreboard: HistoryScoreboardRow[] = [...next.players]
+          .sort((a, b) => {
+            if (a.id === p.id) return -1;
+            if (b.id === p.id) return 1;
+            return b.setsWon - a.setsWon || b.legsWon - a.legsWon || a.score - b.score;
+          })
+          .map((mp) => {
+            const mpTier = mp.camdenTier === '251' ? '251' : '501';
+            if (isCamden) {
+              return {
+                playerId: mp.id,
+                name: mp.name,
+                scoreText:
+                  mp.id === p.id
+                    ? `Champion (${mpTier} · ${winLabel})`
+                    : mp.camdenBullUnlocked
+                      ? `Bull Hunt (${mpTier})`
+                      : `${mp.score} left (${mpTier})`,
+              };
+            }
+            return {
+              playerId: mp.id,
+              name: mp.name,
+              scoreText:
+                mp.id === p.id
+                  ? `Winner (${turnTotal} out)${formatTag}`
+                  : `${mp.score} left${legsNeeded > 1 || setsNeeded > 1 ? ` (${mp.setsWon}S/${mp.legsWon}L)` : ''}`,
+            };
+          });
+
+        next.players.forEach((mp) => {
+          const isW = mp.id === p.id;
+          perPlayer[mp.id] = {
+            played: 1,
+            won: isW ? 1 : 0,
+            dartsThrown: mp.dartsThrown,
+            totalPointsScored: mp.totalPointsScored,
+            first9Darts: mp.first9Darts,
+            first9Points: mp.first9Points,
+            highestTurn: mp.bestTurn,
+            bestCheckout: isW ? (wonViaBullHunt ? mp.camdenSingleOutScore || 0 : turnTotal) : 0,
+            checkoutAttempts: mp.checkoutAttempts,
+            checkoutHits: isW ? 1 : 0,
+            bestLegDarts: isW ? wonLegDarts : 0,
+            count180: mp.c180,
+            count140: mp.c140,
+            count100: mp.c100,
+            count60: mp.c60,
+            busts: mp.busts,
+            ...(isCamden
+              ? {
+                  camdenClassic: true,
+                  camdenYear: camdenYr,
+                  camdenTier: mp.camdenTier || '501',
+                  camdenStartScore: mp.startScore ?? (mp.camdenTier === '251' ? 251 : 501),
+                  camdenColor: mp.color,
+                  camdenBull25Allowed: Boolean(next.camdenBull25Allowed),
+                  camdenBullUnlocked: Boolean(mp.camdenBullUnlocked),
+                  camdenBullDarts: mp.camdenBullDarts || 0,
+                  camdenSingleOutDart: mp.camdenSingleOutDart || '',
+                  camdenFinishDart: isW ? winLabel : '',
+                }
+              : {}),
+            ...(mp.hitMap ? { heatmap: JSON.parse(JSON.stringify(mp.hitMap)) } : {}),
+          };
+        });
+
+        const worm = next.players.map((pl) => ({
+          id: pl.id,
+          name: pl.name,
+          color: pl.color,
+          scoreHistory: [...pl.scoreHistory],
+        }));
+
+        const burstHeadline = isCamden ? 'CHAMPION!' : 'CHECKOUT!';
+        const burstSub = isCamden
+          ? `${p.name} · ${buildCamdenTitle(camdenYr)} (${winLabel})`
+          : `${turnTotal} · ${winLabel}`;
+        const summary = isCamden
+          ? wonViaBullHunt
+            ? `Camden Classic ${camdenYr} · Cleared 251 (${p.camdenSingleOutDart || 'Single'}) then hit ${winLabel} in ${p.camdenBullDarts || 1} dart${(p.camdenBullDarts || 1) === 1 ? '' : 's'}!`
+            : `Camden Classic ${camdenYr} · 501 Double Out ${turnTotal} (${winLabel}) · 3-Dart Avg ${avg}`
+          : `Checkout ${turnTotal} (${winLabel}) · 3-Dart Avg ${avg}${formatTag}`;
+
+        triggerBurst(burstHeadline, burstSub, 'gold');
+        finishMatchAndSave(
+          next,
+          p,
+          summary,
+          (dbP, mpRaw) => {
+            const mp = mpRaw as X01MatchState['players'][number];
+            const isW = mp.id === p.id;
+            const variantKey = isCamden
+              ? mp.camdenTier === '251'
+                ? 251
+                : 501
+              : next.startScore;
+            const buckets = [dbP.stats.x01.overall, dbP.stats.x01.variants[variantKey]];
+            buckets.forEach((b) => {
+              if (!b) return;
+              b.games += 1;
+              if (isW) b.wins += 1;
+              b.darts += mp.dartsThrown;
+              b.points += mp.totalPointsScored;
+              b.first9Darts += mp.first9Darts;
+              b.first9Points += mp.first9Points;
+              b.highTurn = Math.max(b.highTurn, mp.bestTurn);
+              b.checkoutAttempts += mp.checkoutAttempts;
+              if (isW) {
+                b.checkoutHits += 1;
+                const recordedOut = wonViaBullHunt ? mp.camdenSingleOutScore || 0 : turnTotal;
+                b.bestCheckout = Math.max(b.bestCheckout, recordedOut);
+                b.bestLeg = b.bestLeg === null ? wonLegDarts : Math.min(b.bestLeg, wonLegDarts);
+              }
+              b.c180 += mp.c180;
+              b.c140 += mp.c140;
+              b.c100 += mp.c100;
+              b.c60 += mp.c60;
+              b.busts += mp.busts;
+            });
+            if (mp.bestTurn > (dbP.highScore || 0)) dbP.highScore = mp.bestTurn;
+            dbP.count180s = dbP.stats.x01.overall.c180;
+            const recordedOut = wonViaBullHunt ? mp.camdenSingleOutScore || 0 : turnTotal;
+            if (isW && recordedOut > (dbP.bestCheckout || 0)) dbP.bestCheckout = recordedOut;
+          },
+          perPlayer,
+          scoreboard,
+          worm
+        );
+      };
+
+      // The Camden Classic: 251 player already cleared their single-out -> Bull Hunt!
+      if (isBullHunt) {
+        p.camdenBullDarts = (p.camdenBullDarts || 0) + 1;
+        const isWinBull = baseNum === 25 && (next.camdenBull25Allowed ? mult >= 1 : mult === 2);
+        next.currentDarts.push({
+          label,
+          score: 0,
+          mult,
+          base: baseNum,
+        });
+        next.multiplier = 1;
+
+        if (isWinBull) {
+          SoundFX.win();
+          p.legsWon += 1;
+          p.setsWon += 1;
+          p.scoreHistory.push(0);
+          const wonLegDarts = p.legDartsThrown;
+          if (!Array.isArray(next.currentLegTurns)) next.currentLegTurns = [];
+          next.currentLegTurns.push({
+            playerId: p.id,
+            playerName: p.name,
+            playerColor: p.color,
+            darts: next.currentDarts.map((d) => d.label),
+            total: 0,
+            remaining: 0,
+            isCheckout: true,
+            note: `Bull Hunt Win (${label})`,
+          });
+          if (!Array.isArray(next.legHistory)) next.legHistory = [];
+          next.legHistory.push({
+            legNumber: next.currentLeg,
+            setNumber: next.currentSet,
+            winnerId: p.id,
+            winnerName: p.name,
+            winnerColor: p.color,
+            darts: wonLegDarts,
+            checkout: p.camdenSingleOutScore || 0,
+            checkoutLabel: label,
+            turns: [...next.currentLegTurns],
+          });
+          next.currentLegTurns = [];
+          completeX01Victory(0, label, wonLegDarts, true);
+          return;
+        }
+
+        SoundFX.dartThud(impactKind);
+        if (next.currentDarts.length === 3) {
+          finishTurn(0);
+        }
+        setMatch(next);
+        return;
+      }
+
+      if (!p.opened) {
+        if (isDouble) {
+          p.opened = true;
+          showToast(`${p.name} is in!`);
+        } else {
+          next.currentDarts.push({ label: `${label}(X)`, score: 0, mult, base: baseNum });
+          SoundFX.dartThud(impactKind);
+          next.multiplier = 1;
+          if (next.currentDarts.length === 3) finishTurn(0);
+          setMatch(next);
+          return;
+        }
+      }
+
+      const newScore = p.score - points;
+      const isBust =
+        newScore < 0 ||
+        (effectiveDoubleOut && newScore === 1) ||
+        (effectiveDoubleOut && newScore === 0 && !isDouble);
+
+      if (isBust) {
+        SoundFX.bust();
+        VoiceCaller.announceBust(next.turnStartScore);
+        triggerShake();
+        triggerBurst('BUST', `${p.name} · Reset to ${next.turnStartScore}`, 'danger');
+        p.busts += 1;
+        const priorTurnPts = next.currentDarts.reduce((s, d) => s + d.score, 0);
+        p.totalPointsScored = Math.max(0, p.totalPointsScored - priorTurnPts);
+        p.score = next.turnStartScore;
+        p.opened = next.turnStartOpened;
+        const remDarts = 3 - (next.currentDarts.length + 1);
+        p.dartsThrown += remDarts;
+        p.legDartsThrown += remDarts;
+        if (p.first9Darts < 9) p.first9Darts = Math.min(9, p.first9Darts + remDarts);
+        p.lastTurnScore = 0;
+        p.scoreHistory.push(p.score);
+        if (!Array.isArray(next.currentLegTurns)) next.currentLegTurns = [];
+        next.currentLegTurns.push({
+          playerId: p.id,
+          playerName: p.teamMembers?.length ? `${p.name} (${getActiveThrowerName(p)})` : p.name,
+          playerColor: p.color,
+          darts: [...next.currentDarts.map((d) => d.label), label],
+          total: 0,
+          remaining: p.score,
+          isBust: true,
+        });
+        rotateTeamMember(p);
+
+        next.currentDarts = [];
+        next.multiplier = 1;
+        next.turnIndex = (next.turnIndex + 1) % next.players.length;
+        next.turnStartScore = next.players[next.turnIndex].score;
+        next.turnStartOpened = next.players[next.turnIndex].opened;
+        setMatch(next);
+        return;
+      }
+
+      p.score = newScore;
+      p.totalPointsScored += points;
+      if (p.dartsThrown <= 9) p.first9Points += points;
+      next.currentDarts.push({ label, score: points, mult, base: baseNum });
+      next.multiplier = 1;
+
+      if (newScore === 0) {
+        const turnTotal = next.currentDarts.reduce((s, d) => s + d.score, 0);
+        if (turnTotal > p.bestTurn) p.bestTurn = turnTotal;
+        if (turnTotal === 180) p.c180 += 1;
+        else if (turnTotal >= 140) p.c140 += 1;
+        else if (turnTotal >= 100) p.c100 += 1;
+        else if (turnTotal >= 60) p.c60 += 1;
+        p.scoreHistory.push(0);
+
+        // The Camden Classic: 251 player cleared single-out -> unlock permanent Bull Hunt!
+        if (isCamden251 && !p.camdenBullUnlocked) {
+          p.camdenBullUnlocked = true;
+          p.camdenSingleOutDart = label;
+          p.camdenSingleOutScore = turnTotal;
+          SoundFX.crowdCheer('big');
+          triggerBurst(
+            'BULL HUNT!',
+            `${p.name} cleared 251 · Hit ${next.camdenBull25Allowed ? '25 or Bull' : 'Bullseye'} to win!`,
+            'gold'
+          );
+          if (next.currentDarts.length === 3) {
+            finishTurn(turnTotal);
+          }
+          setMatch(next);
+          return;
+        }
+
+        p.legsWon += 1;
+        const legsNeeded = next.legsToWin || 1;
+        const setsNeeded = next.setsToWin || 1;
+        const wonLegDarts = p.legDartsThrown;
+
+        if (!Array.isArray(next.currentLegTurns)) next.currentLegTurns = [];
+        next.currentLegTurns.push({
+          playerId: p.id,
+          playerName: p.teamMembers?.length ? `${p.name} (${getActiveThrowerName(p)})` : p.name,
+          playerColor: p.color,
+          darts: next.currentDarts.map((d) => d.label),
+          total: turnTotal,
+          remaining: 0,
+          isCheckout: true,
+        });
+        if (!Array.isArray(next.legHistory)) next.legHistory = [];
+        next.legHistory.push({
+          legNumber: next.currentLeg,
+          setNumber: next.currentSet,
+          winnerId: p.id,
+          winnerName: p.name,
+          winnerColor: p.color,
+          darts: wonLegDarts,
+          checkout: turnTotal,
+          checkoutLabel: label,
+          turns: [...next.currentLegTurns],
+        });
+        next.currentLegTurns = [];
+        rotateTeamMember(p);
+
+        if (p.legsWon >= legsNeeded) {
+          p.setsWon += 1;
+          next.players.forEach((pl) => {
+            pl.legsWon = 0;
+          });
+          if (p.setsWon < setsNeeded) {
+            next.currentSet += 1;
+            next.currentLeg = 1;
+            next.currentDarts = [];
+            next.undoStack = [];
+            next.players.forEach((pl) => {
+              pl.score = pl.camdenBullUnlocked ? 0 : (pl.startScore ?? next.startScore);
+              pl.opened = next.camdenClassic ? true : !next.doubleIn;
+              pl.lastTurnScore = null;
+              pl.legDartsThrown = 0;
+            });
+            next.turnIndex = (next.currentLeg + next.currentSet) % next.players.length;
+            next.turnStartScore = next.players[next.turnIndex].score;
+            next.turnStartOpened = next.players[next.turnIndex].opened;
+            SoundFX.win();
+            VoiceCaller.announceSetWon(p.name);
+            triggerBurst('SET WON!', `${p.name} · Set ${next.currentSet}`, 'gold');
+            setMatch(next);
+            return;
+          }
+        } else {
+          next.currentLeg += 1;
+          next.currentDarts = [];
+          next.undoStack = [];
+          next.players.forEach((pl) => {
+            pl.score = pl.camdenBullUnlocked ? 0 : (pl.startScore ?? next.startScore);
+            pl.opened = next.camdenClassic ? true : !next.doubleIn;
+            pl.lastTurnScore = null;
+            pl.legDartsThrown = 0;
+          });
+          next.turnIndex = next.currentLeg % next.players.length;
+          next.turnStartScore = next.players[next.turnIndex].score;
+          next.turnStartOpened = next.players[next.turnIndex].opened;
+          SoundFX.win();
+          VoiceCaller.announceLegWon(p.name, turnTotal);
+          triggerBurst('LEG WON!', `${p.name} · Leg ${next.currentLeg}`, 'accent');
+          setMatch(next);
+          return;
+        }
+
+        completeX01Victory(turnTotal, label, wonLegDarts, false);
+        return;
+      }
+
+      SoundFX.dartThud(impactKind);
+
+      if (next.currentDarts.length === 3) {
+        const turnTotal = next.currentDarts.reduce((s, d) => s + d.score, 0);
+        finishTurn(turnTotal);
+      }
+      setMatch(next);
+    },
+    [finishMatchAndSave, showToast, triggerBurst, triggerShake]
+  );
+
+  // Cricket Handler
+  const handleCricketDart = useCallback(
+    (target: number, forcedMult?: 1 | 2 | 3) => {
+      const curr = matchRef.current;
+      if (!curr || curr.mode !== 'cricket' || curr._finished) return;
+      const chosenMult: 1 | 2 | 3 = target === 0 ? 1 : forcedMult ?? curr.multiplier;
+      if (target === 25 && chosenMult === 3) {
+        showToast('No triple bull. Choose Single or Double.', true);
+        return;
+      }
+
+      const next: CricketMatchState = JSON.parse(JSON.stringify(curr));
+      next.undoStack = pushSnapshot(curr);
+
+      const p = next.players[next.turnIndex];
+      const mult: 1 | 2 | 3 = chosenMult;
+      const label =
+        target === 0
+          ? 'MISS'
+          : `${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${target === 25 ? 'Bull' : target}`;
+
+      p.darts += 1;
+      if (p.darts % 3 === 1) p.rounds += 1;
+      p.hitMap = recordDartToHitMap(p.hitMap ?? createEmptyHitMap(), target, mult);
+      if (p.teamMembers?.length) {
+        const mIdx = p.activeMemberIdx ?? 0;
+        const member = p.teamMembers[mIdx];
+        if (member) {
+          member.hitMap = recordDartToHitMap(member.hitMap ?? createEmptyHitMap(), target, mult);
+        }
+      }
+
+      let scoredThisDart = 0;
+      let closedThisDart = false;
+
+      if (target !== 0) {
+        p.totalMarks += mult;
+        if (target === 25) {
+          if (mult === 2) p.bulls += 1;
+          else p.singleBulls += 1;
+        } else {
+          if (mult === 3) p.triples += 1;
+          else if (mult === 2) p.doubles += 1;
+        }
+        const currentMarks = p.marks[target];
+        const totalNewMarks = currentMarks + mult;
+        const scoringHits = Math.max(0, totalNewMarks - 3) - Math.max(0, currentMarks - 3);
+        p.marks[target] = Math.min(3, totalNewMarks);
+        closedThisDart = currentMarks < 3 && p.marks[target] >= 3;
+
+        const anyOpponentOpen = next.players.some(
+          (opp, idx) => idx !== next.turnIndex && opp.marks[target] < 3
+        );
+        if (scoringHits > 0 && anyOpponentOpen) {
+          scoredThisDart = scoringHits * target;
+          p.points += scoredThisDart;
+        }
+      }
+      next.turnPoints = (next.turnPoints || 0) + scoredThisDart;
+
+      const cricketImpact =
+        target === 0
+          ? 'miss'
+          : target === 25
+            ? mult === 2
+              ? 'innerBull'
+              : 'outerBull'
+            : mult === 3
+              ? 'triple'
+              : mult === 2
+                ? 'double'
+                : 'single';
+      SoundFX.dartThud(cricketImpact);
+
+      next.currentDarts.push(label);
+      next.multiplier = 1;
+
+      const allClosed = next.targets.every((t) => p.marks[t] >= 3);
+      const bestPoints = next.players.every((opp) => p.points >= opp.points);
+
+      if (allClosed && bestPoints) {
+        const mpr = p.rounds > 0 ? (p.totalMarks / p.rounds).toFixed(2) : '0.00';
+        const perPlayer: Record<string, any> = {};
+        const scoreboard: HistoryScoreboardRow[] = [...next.players]
+          .sort((a, b) => b.points - a.points)
+          .map((mp) => ({
+            playerId: mp.id,
+            name: mp.name,
+            scoreText: `${mp.points} pts`,
+          }));
+        next.players.forEach((mp) => {
+          perPlayer[mp.id] = {
+            played: 1,
+            won: mp.id === p.id ? 1 : 0,
+            roundsPlayed: mp.rounds,
+            totalMarks: mp.totalMarks,
+            triples: mp.triples,
+            doubles: mp.doubles,
+            doubleBulls: mp.bulls,
+            singleBulls: mp.singleBulls,
+            pointsScored: mp.points,
+            dartsThrown: mp.darts,
+            targetsClosed: next.targets.filter((t) => mp.marks[t] >= 3).length,
+          };
+        });
+
+        finishMatchAndSave(
+          next,
+          p,
+          `Final score ${p.points} pts · MPR ${mpr}`,
+          (dbP, mpRaw) => {
+            const mp = mpRaw as CricketMatchState['players'][number];
+            const c = dbP.stats.cricket;
+            c.games += 1;
+            if (mp.id === p.id) c.wins += 1;
+            c.rounds += mp.rounds;
+            c.darts += mp.darts;
+            c.totalMarks += mp.totalMarks;
+            c.triples += mp.triples;
+            c.doubles += mp.doubles;
+            c.bulls += mp.bulls;
+            c.singleBulls += mp.singleBulls;
+            c.highPoints = Math.max(c.highPoints, mp.points);
+            c.totalPoints += mp.points;
+          },
+          perPlayer,
+          scoreboard
+        );
+        return;
+      }
+
+      if (next.currentDarts.length === 3) {
+        const turnPts = next.turnPoints || 0;
+        if (!Array.isArray(next.turnHistory)) next.turnHistory = [];
+        next.turnHistory = [
+          ...next.turnHistory,
+          {
+            playerId: p.id,
+            playerName: p.teamMembers?.length ? `${p.name} (${getActiveThrowerName(p)})` : p.name,
+            playerColor: p.color,
+            darts: [...next.currentDarts],
+            total: turnPts,
+          },
+        ].slice(-40);
+        if (p.teamMembers && p.teamMembers.length > 1) {
+          p.activeMemberIdx = ((p.activeMemberIdx ?? 0) + 1) % p.teamMembers.length;
+        }
+        if (turnPts > 0) {
+          VoiceCaller.announceScore(turnPts);
+        } else {
+          VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+        }
+        next.currentDarts = [];
+        next.turnPoints = 0;
+        next.turnIndex = (next.turnIndex + 1) % next.players.length;
+      }
+      setMatch(next);
+    },
+    [finishMatchAndSave, showToast]
+  );
+
+  // Golf Handler
+  const applyGolfResult = useCallback(
+    (next: GolfMatchState, strokes: number) => {
+      const pool = getGolfActivePlayers(next);
+      const p = pool[next.turnIndex] || pool[0];
+
+      if (next.playoffMode === 'sudden_death') {
+        p.suddenDeathStrokes += strokes;
+      } else {
+        p.holes[next.currentHole - 1] = strokes;
+        if (next.currentHole >= 19) p.playoffStrokes += strokes;
+      }
+      p.totalStrokes += strokes;
+
+      if (strokes === 1) {
+        triggerBurst('ACE!', p.name, 'gold');
+      } else if (strokes === 2) {
+        triggerBurst('BIRDIE', p.name, 'accent');
+      }
+
+      if (next.turnIndex < pool.length - 1) {
+        next.turnIndex += 1;
+        setMatch(next);
+        return;
+      }
+
+      if (next.playoffMode === 'regulation') {
+        if (next.currentHole < 18) {
+          next.currentHole += 1;
+          next.turnIndex = 0;
+          setMatch(next);
+          return;
+        }
+        const min18 = Math.min(...next.players.map((pl) => pl.totalStrokes));
+        const tied18 = next.players.filter((pl) => pl.totalStrokes === min18);
+        if (tied18.length > 1) {
+          next.playoffMode = '19_20';
+          next.currentHole = 19;
+          next.maxHoles = 20;
+          next.contenderIds = tied18.map((pl) => pl.id);
+          next.turnIndex = 0;
+          showToast(`Tied at ${min18}! Playoff Holes 19 & 20.`);
+          VoiceCaller.announceCallout('Playoff! Holes 19 and 20!', 'high', 'playoff');
+          setMatch(next);
+          return;
+        }
+      } else if (next.playoffMode === '19_20') {
+        if (next.currentHole < 20) {
+          next.currentHole += 1;
+          next.turnIndex = 0;
+          setMatch(next);
+          return;
+        }
+        const min20 = Math.min(...pool.map((pl) => pl.totalStrokes));
+        const tied20 = pool.filter((pl) => pl.totalStrokes === min20);
+        if (tied20.length > 1) {
+          next.playoffMode = 'sudden_death';
+          next.suddenDeathRound = 1;
+          next.contenderIds = tied20.map((pl) => pl.id);
+          pool.forEach((pl) => {
+            pl.suddenDeathStrokes = 0;
+          });
+          next.turnIndex = 0;
+          showToast('Still tied! Sudden Death begins.');
+          VoiceCaller.announceCallout('Sudden death!', 'high', 'sudden_death');
+          setMatch(next);
+          return;
+        }
+      } else if (next.playoffMode === 'sudden_death') {
+        const minSd = Math.min(...pool.map((pl) => pl.suddenDeathStrokes));
+        const tiedSd = pool.filter((pl) => pl.suddenDeathStrokes === minSd);
+        if (tiedSd.length > 1) {
+          next.suddenDeathRound += 1;
+          next.contenderIds = tiedSd.map((pl) => pl.id);
+          pool.forEach((pl) => {
+            pl.suddenDeathStrokes = 0;
+          });
+          next.turnIndex = 0;
+          showToast(`Tied again! Sudden Death round #${next.suddenDeathRound}.`);
+          VoiceCaller.announceCallout(
+            `Sudden death, round ${next.suddenDeathRound}!`,
+            'high',
+            'sudden_death'
+          );
+          setMatch(next);
+          return;
+        }
+      }
+
+      const sorted = [...next.players].sort((a, b) => a.totalStrokes - b.totalStrokes);
+      const winner = sorted[0];
+      const perPlayer: Record<string, any> = {};
+      const scoreboard: HistoryScoreboardRow[] = sorted.map((mp) => ({
+        playerId: mp.id,
+        name: mp.name,
+        scoreText: `${mp.totalStrokes} (${formatGolfRel(mp.totalStrokes - 54)})`,
+      }));
+
+      next.players.forEach((mp) => {
+        let aces = 0;
+        let birdies = 0;
+        let pars = 0;
+        let doubleBogeys = 0;
+        let holesPlayed = 0;
+        mp.holes.forEach((st) => {
+          if (st !== null) {
+            holesPlayed++;
+            if (st === 1) aces++;
+            else if (st === 2) birdies++;
+            else if (st === 3) pars++;
+            else if (st === 5) doubleBogeys++;
+          }
+        });
+        const playedCount = Math.max(18, holesPlayed);
+        perPlayer[mp.id] = {
+          played: 1,
+          won: mp.id === winner.id ? 1 : 0,
+          totalStrokes: mp.totalStrokes,
+          relToPar: mp.totalStrokes - 54,
+          holesPlayed: playedCount,
+          playoffStrokes: mp.playoffStrokes || 0,
+          suddenDeathStrokes: mp.suddenDeathStrokes || 0,
+          holes: mp.holes.slice(0, playedCount),
+          holesInOne: aces,
+          birdies,
+          pars,
+          doubleBogeys,
+        };
+      });
+
+      const playoffTag =
+        next.playoffMode === 'sudden_death'
+          ? ' (Sudden Death)'
+          : next.playoffMode === '19_20'
+            ? ' (H19-20 Playoff)'
+            : '';
+
+      finishMatchAndSave(
+        next,
+        winner,
+        `Total ${winner.totalStrokes} strokes (${formatGolfRel(winner.totalStrokes - 54)})${playoffTag}`,
+        (dbP, mpRaw) => {
+          const mp = mpRaw as GolfMatchState['players'][number];
+          const g = dbP.stats.golf;
+          const ps = perPlayer[mp.id];
+          g.rounds += 1;
+          if (mp.id === winner.id) g.wins += 1;
+          g.totalHoles += ps.holesPlayed;
+          g.totalStrokes += mp.totalStrokes;
+          if (g.bestStrokes === null || mp.totalStrokes < g.bestStrokes) {
+            g.bestStrokes = mp.totalStrokes;
+          }
+          g.aces += ps.holesInOne;
+          g.birdies += ps.birdies;
+          g.pars += ps.pars;
+          g.doubleBogeys += ps.doubleBogeys;
+          if (dbP.bestGolf === null || mp.totalStrokes < dbP.bestGolf) {
+            dbP.bestGolf = mp.totalStrokes;
+          }
+        },
+        perPlayer,
+        scoreboard
+      );
+    },
+    [finishMatchAndSave, showToast, triggerBurst]
+  );
+
+  const handleGolfHoleResult = useCallback(
+    (strokes: number) => {
+      const curr = matchRef.current;
+      if (!curr || curr.mode !== 'golf' || curr._finished) return;
+      const next: GolfMatchState = JSON.parse(JSON.stringify(curr));
+      next.undoStack = pushSnapshot(curr);
+      if (strokes === 1) {
+        SoundFX.holeInOne();
+        VoiceCaller.announceCallout('Hole in one! Ace!', 'high');
+      } else if (strokes === 2) {
+        SoundFX.birdie();
+        VoiceCaller.announceCallout('Birdie!');
+      } else if (strokes === 3) {
+        SoundFX.par();
+        VoiceCaller.announceCallout('Par');
+      } else {
+        SoundFX.bogey();
+        VoiceCaller.announceCallout('Double bogey');
+      }
+      applyGolfResult(next, strokes);
+    },
+    [applyGolfResult]
+  );
+
+  const handleGolfDart = useCallback(
+    (code: 'D' | 'T' | 'S' | 'M') => {
+      const curr = matchRef.current;
+      if (!curr || curr.mode !== 'golf' || curr._finished) return;
+      const next: GolfMatchState = JSON.parse(JSON.stringify(curr));
+      next.undoStack = pushSnapshot(curr);
+      next.currentDarts.push(code);
+      if (code === 'D') {
+        SoundFX.holeInOne();
+      } else if (code === 'T') {
+        SoundFX.birdie();
+      } else if (code === 'S') {
+        SoundFX.par();
+      } else {
+        SoundFX.bogey();
+      }
+
+      if (next.currentDarts.length === 3) {
+        const strokeMap = { D: 1, T: 2, S: 3, M: 5 };
+        const best = Math.min(...next.currentDarts.map((c) => strokeMap[c]));
+        if (best === 1) {
+          VoiceCaller.announceCallout('Ace!', 'high', 'ace');
+        } else if (best === 2) {
+          VoiceCaller.announceCallout('Birdie!', 'normal', 'birdie');
+        } else if (best === 3) {
+          VoiceCaller.announceCallout('Par', 'normal', 'par');
+        } else if (best === 5) {
+          VoiceCaller.announceCallout('Double bogey', 'normal', 'double_bogey');
+        }
+        next.currentDarts = [];
+        applyGolfResult(next, best);
+      } else {
+        setMatch(next);
+      }
+    },
+    [applyGolfResult]
+  );
+
+  // Killer Handler (FIXED from duplicate function name bug!)
+  const handleKillerDart = useCallback(
+    (num: number, forcedMult?: 1 | 2 | 3) => {
+      const curr = matchRef.current;
+      if (!curr || curr.mode !== 'killer' || curr._finished) return;
+      const next: KillerMatchState = JSON.parse(JSON.stringify(curr));
+      next.undoStack = pushSnapshot(curr);
+
+      const p = next.players[next.turnIndex];
+      const mult = num === 0 ? 1 : forcedMult ?? next.multiplier;
+      const label = num === 0 ? 'MISS' : `${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${num}`;
+      next.currentDarts.push(label);
+      p.hitMap = recordDartToHitMap(p.hitMap ?? createEmptyHitMap(), num, mult);
+
+      if (num > 0) {
+        if (num === p.targetNum) {
+          if (!p.isKiller && mult === 2) {
+            if (settingsRef.current.killerSingleKillerOnly) {
+              next.players.forEach((pl) => {
+                pl.isKiller = false;
+              });
+            }
+            p.isKiller = true;
+            let killerSubtitle = p.name;
+            if (settingsRef.current.killerAllowRegainLife && p.lives < next.startLives) {
+              p.lives += 1;
+              killerSubtitle = `${p.name} · +1 life`;
+            }
+            triggerBurst('KILLER!', killerSubtitle, 'gold');
+            SoundFX.dartThud('double');
+            SoundFX.crowdCheer('big');
+          } else if (p.isKiller) {
+            p.lives = Math.max(0, p.lives - 1);
+            p.selfHits += 1;
+            SoundFX.bust();
+            triggerShake();
+            triggerBurst('-1 LIFE', `${p.name} · Own number`, 'danger');
+          } else {
+            SoundFX.dartThud(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
+          }
+        } else {
+          const rival = next.players.find((pl) => pl.targetNum === num && pl.lives > 0);
+          if (rival && p.isKiller) {
+            const wasAlive = rival.lives > 0;
+            rival.lives = Math.max(0, rival.lives - mult);
+            p.kills += wasAlive ? mult : 0;
+            if (wasAlive && rival.lives === 0) {
+              p.eliminations += 1;
+              SoundFX.win();
+              VoiceCaller.announceCallout(`${rival.name} is eliminated!`, 'high');
+              triggerBurst('ELIMINATED', `${rival.name} by ${p.name}`, 'danger');
+            } else {
+              SoundFX.dartThud(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
+              showToast(`${p.name} took ${mult} ${mult === 1 ? 'life' : 'lives'} from ${rival.name}`);
+            }
+          } else {
+            SoundFX.dartThud(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
+          }
+        }
+      } else {
+        SoundFX.dartThud('miss');
+      }
+
+      next.multiplier = 1;
+
+      const alive = next.players.filter((pl) => pl.lives > 0);
+      if (alive.length === 1) {
+        const winner = alive[0];
+        const perPlayer: Record<string, any> = {};
+        const scoreboard: HistoryScoreboardRow[] = [...next.players]
+          .sort((a, b) => b.lives - a.lives || b.kills - a.kills)
+          .map((mp) => ({
+            playerId: mp.id,
+            name: mp.name,
+            scoreText:
+              mp.lives > 0
+                ? `${mp.lives} ${mp.lives === 1 ? 'life' : 'lives'} · ${mp.kills} kills`
+                : `Out · ${mp.kills} kills`,
+          }));
+        next.players.forEach((mp) => {
+          perPlayer[mp.id] = {
+            played: 1,
+            won: mp.id === winner.id ? 1 : 0,
+            kills: mp.kills,
+            selfHits: mp.selfHits,
+            eliminations: mp.eliminations,
+            targetNum: mp.targetNum,
+            livesLeft: mp.lives,
+            startLives: next.startLives,
+            wasKiller: mp.isKiller,
+          };
+        });
+        finishMatchAndSave(
+          next,
+          winner,
+          `Last player standing with ${winner.lives} ${winner.lives === 1 ? 'life' : 'lives'} · ${winner.kills} kills`,
+          (dbP, mpRaw) => {
+            const mp = mpRaw as KillerMatchState['players'][number];
+            const k = dbP.stats.killer;
+            k.games += 1;
+            if (mp.id === winner.id) k.wins += 1;
+            k.kills += mp.kills;
+            k.selfHits += mp.selfHits;
+            k.eliminations += mp.eliminations;
+          },
+          perPlayer,
+          scoreboard
+        );
+        return;
+      }
+
+      if (next.currentDarts.length === 3 || p.lives <= 0) {
+        if (!Array.isArray(next.turnHistory)) next.turnHistory = [];
+        next.turnHistory = [
+          ...next.turnHistory,
+          {
+            playerId: p.id,
+            playerName: p.name,
+            playerColor: p.color,
+            darts: [...next.currentDarts],
+            total: p.lives,
+            note: p.lives <= 0 ? 'Eliminated' : p.isKiller ? 'Killer' : 'Need Dbl',
+          },
+        ].slice(-40);
+        if (next.currentDarts.length === 3 && next.currentDarts.every((d) => d === 'MISS')) {
+          VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+        }
+        next.currentDarts = [];
+        let nextIdx = (next.turnIndex + 1) % next.players.length;
+        let guard = 0;
+        while (next.players[nextIdx].lives <= 0 && guard < next.players.length) {
+          nextIdx = (nextIdx + 1) % next.players.length;
+          guard++;
+        }
+        next.turnIndex = nextIdx;
+      }
+      setMatch(next);
+    },
+    [finishMatchAndSave, showToast, triggerBurst, triggerShake]
+  );
+
+  // Extra Modes Finish helper
+  const finishExtraMatch = useCallback(
+    (next: ExtraMatchState, forcedWinner?: ExtraMatchState['players'][number]) => {
+      if (next.mode === 'shanghai' || next.mode === 'bermuda') {
+        next.players.forEach((mp) => {
+          if (!Array.isArray(mp.scoreHistory)) mp.scoreHistory = [0];
+          const expectedLen = next.round + 1;
+          if (mp.scoreHistory.length < expectedLen) mp.scoreHistory.push(mp.score);
+        });
+      }
+      const sorted = [...next.players].sort((a, b) => b.score - a.score);
+      const winner = forcedWinner || sorted[0];
+      const perPlayer: Record<string, any> = {};
+      const scoreboard: HistoryScoreboardRow[] = sorted.map((mp) => ({
+        playerId: mp.id,
+        name: mp.name,
+        scoreText: `${mp.score} pts`,
+      }));
+      next.players.forEach((mp) => {
+        const hist = Array.isArray(mp.scoreHistory) ? mp.scoreHistory : [];
+        let bestRound: number | null = null;
+        let worstRound: number | null = null;
+        if (hist.length >= 2) {
+          for (let i = 1; i < hist.length; i++) {
+            const delta = hist[i] - hist[i - 1];
+            if (bestRound === null || delta > bestRound) bestRound = delta;
+            if (worstRound === null || delta < worstRound) worstRound = delta;
+          }
+        }
+        perPlayer[mp.id] = {
+          played: 1,
+          won: mp.id === winner.id ? 1 : 0,
+          score: mp.score,
+          dartsThrown: mp.dartsThrown,
+          roundsPlayed:
+            next.mode === 'shanghai' || next.mode === 'bermuda'
+              ? Math.max(1, hist.length - 1 || next.round)
+              : next.mode === 'scram'
+                ? next.scramHalf
+                : next.round,
+          ...(next.mode === 'clock'
+            ? {
+                clockStep: mp.clockStep,
+                clockDoubleTripleSkips: next.clockDoubleTripleSkips !== false,
+                clockBullDoubleOnly: Boolean(next.clockBullDoubleOnly),
+              }
+            : {}),
+          targetHits: mp.targetHits || 0,
+          doublesHit: mp.doublesHit || 0,
+          triplesHit: mp.triplesHit || 0,
+          missRounds: mp.missRounds || 0,
+          halves: mp.halves || 0,
+          shanghaiWin: Boolean(mp.shanghaiWin),
+          targetsClosed: mp.targetsClosed || 0,
+          bestRound,
+          worstRound,
+        };
+      });
+      const worm =
+        next.mode === 'shanghai' || next.mode === 'bermuda'
+          ? next.players.map((pl) => ({
+              id: pl.id,
+              name: pl.name,
+              color: pl.color,
+              scoreHistory: [...pl.scoreHistory],
+            }))
+          : undefined;
+
+      finishMatchAndSave(
+        next,
+        winner,
+        `Final score ${winner.score} pts`,
+        (dbP, mp) => {
+          dbP.stats.extraModes.games += 1;
+          if (mp.id === winner.id) dbP.stats.extraModes.wins += 1;
+        },
+        perPlayer,
+        scoreboard,
+        worm
+      );
+    },
+    [finishMatchAndSave]
+  );
+
+  // Extra Modes Dart Handler
+  const handleExtraDart = useCallback(
+    (num: number, forcedMult?: 1 | 2 | 3) => {
+      const curr = matchRef.current;
+      if (
+        !curr ||
+        !['clock', 'shanghai', 'bobs27', 'bermuda', 'scram'].includes(curr.mode) ||
+        curr._finished
+      ) {
+        return;
+      }
+
+      const next: ExtraMatchState = JSON.parse(JSON.stringify(curr));
+      next.undoStack = pushSnapshot(curr);
+
+      const p = next.players[next.turnIndex];
+      const mult = forcedMult ?? (num === 0 ? 1 : next.multiplier);
+      const label =
+        num === 0
+          ? 'MISS'
+          : `${mult === 3 ? 'T' : mult === 2 ? 'D' : ''}${num === 25 ? 'Bull' : num}`;
+      next.currentDarts.push(label);
+      p.dartsThrown += 1;
+      p.hitMap = recordDartToHitMap(p.hitMap ?? createEmptyHitMap(), num, mult);
+
+      const isExtraTurnEnd = next.currentDarts.length === 3;
+      let extraTurnPoints = next.turnPoints || 0;
+
+      if (next.mode === 'clock') {
+        const wanted = p.clockStep <= 20 ? p.clockStep : 25;
+        const isBullStage = p.clockStep >= 21 || num === 25;
+        if (num === wanted || (isBullStage && num === 25)) {
+          if (num === 25 && next.clockBullDoubleOnly && mult < 2) {
+            showToast('Need a Double Bull to finish!', true);
+          } else {
+            const allowSkips = next.clockDoubleTripleSkips !== false;
+            const stepGain = allowSkips ? mult : 1;
+            p.clockStep += stepGain;
+            p.score += stepGain * 10;
+            extraTurnPoints += stepGain;
+            p.targetHits = (p.targetHits || 0) + 1;
+            if (mult === 2) p.doublesHit = (p.doublesHit || 0) + 1;
+            if (mult === 3) p.triplesHit = (p.triplesHit || 0) + 1;
+            if (num === 25 || p.clockStep > 25) {
+              VoiceCaller.announceCallout(
+                mult === 2 ? 'Bullseye!' : 'Bull!',
+                'high',
+                mult === 2 ? 'bullseye' : 'bull'
+              );
+              next.currentDarts = [];
+              next.turnPoints = 0;
+              finishExtraMatch(next, p);
+              return;
+            }
+          }
+        }
+      } else if (next.mode === 'shanghai') {
+        if (num === next.round) {
+          const dartPts = num * mult;
+          p.score += dartPts;
+          extraTurnPoints += dartPts;
+          p.targetHits = (p.targetHits || 0) + 1;
+          if (mult === 2) p.doublesHit = (p.doublesHit || 0) + 1;
+          if (mult === 3) p.triplesHit = (p.triplesHit || 0) + 1;
+          next.turnMults = [...(next.turnMults || []), mult];
+          if (
+            next.turnMults.includes(1) &&
+            next.turnMults.includes(2) &&
+            next.turnMults.includes(3)
+          ) {
+            p.shanghaiWin = true;
+            triggerBurst('SHANGHAI!', `${p.name} wins!`, 'gold');
+            SoundFX.max180();
+            VoiceCaller.announceCallout(`Shanghai! ${p.name} wins!`, 'high', 'shanghai');
+            next.currentDarts = [];
+            next.turnMults = [];
+            next.turnPoints = 0;
+            finishExtraMatch(next, p);
+            return;
+          }
+        }
+      } else if (next.mode === 'bobs27') {
+        const wanted = next.round <= 20 ? next.round : 25;
+        if (num === wanted && mult === 2) {
+          const dartPts = wanted === 25 ? 50 : wanted * 2;
+          p.score += dartPts;
+          extraTurnPoints += dartPts;
+          p.targetHits = (p.targetHits || 0) + 1;
+          p.doublesHit = (p.doublesHit || 0) + 1;
+        }
+      } else if (next.mode === 'bermuda') {
+        const target = next.berTargets[next.round - 1];
+        const hitMatch =
+          (target === 'DOUBLE' && mult === 2 && num > 0) ||
+          (target === 'TRIPLE' && mult === 3 && num > 0) ||
+          num === target;
+        if (hitMatch) {
+          const dartPts = (num === 25 ? 25 : num) * mult;
+          p.score += dartPts;
+          extraTurnPoints += dartPts;
+          p.targetHits = (p.targetHits || 0) + 1;
+          if (mult === 2) p.doublesHit = (p.doublesHit || 0) + 1;
+          if (mult === 3) p.triplesHit = (p.triplesHit || 0) + 1;
+        }
+      } else if (next.mode === 'scram') {
+        const isStopper = next.turnIndex === next.scramStopperIdx;
+        if (num >= 15 || num === 25) {
+          if (isStopper) {
+            if (!next.scramClosed[num]) {
+              next.scramClosed[num] = true;
+              p.targetsClosed = (p.targetsClosed || 0) + 1;
+              extraTurnPoints += 1;
+              const scramTargets = [20, 19, 18, 17, 16, 15, 25];
+              if (scramTargets.every((t) => next.scramClosed[t])) {
+                SoundFX.hit();
+                next.currentDarts = [];
+                next.multiplier = 1;
+                next.turnPoints = 0;
+                if (next.scramHalf === 1 && next.players.length >= 2) {
+                  next.scramHalf = 2;
+                  next.round = 2;
+                  next.scramStopperIdx = (next.scramStopperIdx + 1) % next.players.length;
+                  next.scramClosed = {
+                    15: false,
+                    16: false,
+                    17: false,
+                    18: false,
+                    19: false,
+                    20: false,
+                    25: false,
+                  };
+                  next.turnIndex = next.scramStopperIdx;
+                  showToast(`All closed! ${next.players[next.scramStopperIdx].name} is now Stopper.`);
+                  VoiceCaller.announceCallout('All closed! Switch roles!', 'high', 'all_closed');
+                  setMatch(next);
+                  return;
+                }
+                finishExtraMatch(next);
+                return;
+              }
+            }
+          } else if (!next.scramClosed[num]) {
+            const dartPts = (num === 25 ? 25 : num) * mult;
+            p.score += dartPts;
+            extraTurnPoints += dartPts;
+            if (next.scramHalf === 2 && p.score > next.players[next.scramStopperIdx].score) {
+              SoundFX.win();
+              next.currentDarts = [];
+              next.multiplier = 1;
+              next.turnPoints = 0;
+              showToast(`${p.name} took the lead to win Scram!`);
+              finishExtraMatch(next, p);
+              return;
+            }
+          }
+        }
+      }
+
+      next.turnPoints = extraTurnPoints;
+
+      const extraImpact =
+        num === 0
+          ? 'miss'
+          : num === 25
+            ? mult === 2
+              ? 'innerBull'
+              : 'outerBull'
+            : mult === 3
+              ? 'triple'
+              : mult === 2
+                ? 'double'
+                : 'single';
+      SoundFX.dartThud(extraImpact);
+      next.multiplier = 1;
+
+      if (next.currentDarts.length === 3) {
+        if (next.mode === 'clock') {
+          if (p.clockStep <= 20) {
+            VoiceCaller.announceCallout(`On ${p.clockStep}!`, 'normal', `score_${p.clockStep}`);
+          } else if (next.clockBullDoubleOnly) {
+            VoiceCaller.announceCallout('Need double bull!', 'normal', 'need_double_bull');
+          } else {
+            VoiceCaller.announceCallout('On Bull!', 'normal', 'bull');
+          }
+        }
+        if (next.mode === 'shanghai') {
+          if (next.currentDarts.every((d) => d === 'MISS')) {
+            const lost = Math.min(p.score, next.round);
+            p.score = Math.max(0, p.score - next.round);
+            p.missRounds = (p.missRounds || 0) + 1;
+            VoiceCaller.announceCallout('No score', 'normal', 'no_score');
+            showToast(
+              lost > 0 ? `${p.name} missed all 3 (-${lost} pts)` : `${p.name} missed all 3 (0 pts)`,
+              true
+            );
+          } else if (extraTurnPoints > 0) {
+            VoiceCaller.announceScore(extraTurnPoints);
+          } else {
+            VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+          }
+        }
+        if (next.mode === 'bobs27') {
+          if (!next.currentDarts.some((d) => d.startsWith('D'))) {
+            const pen = next.round <= 20 ? next.round * 2 : 50;
+            const lost = Math.min(p.score, pen);
+            p.score = Math.max(0, p.score - pen);
+            p.missRounds = (p.missRounds || 0) + 1;
+            triggerShake();
+            if (lost > 0) {
+              VoiceCaller.announceCallout(`Minus ${lost}`, 'normal', `minus_${lost}`);
+              triggerBurst(`-${lost}`, `${p.name} · Missed all 3`, 'danger');
+            } else {
+              VoiceCaller.announceCallout('No score', 'normal', 'no_score');
+              triggerBurst('0', `${p.name} · Floor at 0`, 'danger');
+            }
+          } else if (extraTurnPoints > 0) {
+            VoiceCaller.announceScore(extraTurnPoints);
+          }
+        }
+        if (next.mode === 'bermuda') {
+          if (next.currentDarts.every((d) => d === 'MISS')) {
+            p.score = Math.max(0, Math.ceil(p.score / 2));
+            p.missRounds = (p.missRounds || 0) + 1;
+            p.halves = (p.halves || 0) + 1;
+            VoiceCaller.announceCallout('Halved!', 'high', 'halved');
+            triggerShake();
+            triggerBurst('HALVED', `${p.name} → ${p.score}`, 'danger');
+          } else if (extraTurnPoints > 0) {
+            VoiceCaller.announceScore(extraTurnPoints);
+          } else {
+            VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+          }
+        }
+        if (next.mode === 'scram') {
+          if (extraTurnPoints > 0) {
+            VoiceCaller.announceScore(extraTurnPoints);
+          } else {
+            VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+          }
+        }
+        if (!Array.isArray(next.turnHistory)) next.turnHistory = [];
+        next.turnHistory = [
+          ...next.turnHistory,
+          {
+            playerId: p.id,
+            playerName: p.name,
+            playerColor: p.color,
+            darts: [...next.currentDarts],
+            total: extraTurnPoints,
+            note: next.mode === 'clock' ? `Step ${p.clockStep <= 20 ? p.clockStep : 'BULL'}` : `Rd ${next.round}`,
+          },
+        ].slice(-40);
+        next.currentDarts = [];
+        next.turnMults = [];
+        next.turnPoints = 0;
+        if (next.mode === 'shanghai' || next.mode === 'bermuda') {
+          if (!Array.isArray(p.scoreHistory)) p.scoreHistory = [0];
+          p.scoreHistory.push(p.score);
+        }
+
+        const nextIdx = (next.turnIndex + 1) % next.players.length;
+        if (next.mode === 'scram') {
+          next.turnIndex = nextIdx;
+        } else {
+          if (nextIdx === 0) {
+            if (next.round >= next.maxRounds) {
+              finishExtraMatch(next);
+              return;
+            }
+            next.round += 1;
+          }
+          next.turnIndex = nextIdx;
+        }
+      }
+
+      setMatch(next);
+    },
+    [finishExtraMatch, showToast, triggerBurst, triggerShake]
+  );
+
+  // CPU Turn Scheduler (2D regulation dartboard physics + mode-specific strategy)
+  useEffect(() => {
+    if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+    if (!match || match._finished) return;
+
+    const active =
+      match.mode === 'golf'
+        ? getGolfActivePlayers(match)[match.turnIndex] || getGolfActivePlayers(match)[0]
+        : match.players[match.turnIndex];
+
+    const activeMember = active?.teamMembers?.[active.activeMemberIdx ?? 0];
+    const isCurrentThrowerCpu = activeMember ? activeMember.isCpu : Boolean(active?.isCpu);
+    if (!active || !isCurrentThrowerCpu) return;
+
+    const difficulty = activeMember?.cpuDifficulty ?? active.cpuDifficulty ?? 'medium';
+    const profile = getCpuProfile(difficulty);
+    const delay = match.currentDarts.length > 0 ? profile.throwDelayMs : Math.max(580, profile.throwDelayMs - 100);
+
+    cpuTimerRef.current = setTimeout(() => {
+      const m = matchRef.current;
+      if (!m || m._finished) return;
+
+      if (m.mode === 'x01') {
+        const p = m.players[m.turnIndex];
+        if (m.camdenClassic && p.camdenTier === '251' && p.camdenBullUnlocked) {
+          const hitProb = difficulty === 'pro' ? 0.35 : difficulty === 'hard' ? 0.22 : difficulty === 'medium' ? 0.12 : 0.06;
+          const r = Math.random();
+          if (r < hitProb) handleX01Dart(25, 2);
+          else if (r < hitProb + (m.camdenBull25Allowed ? 0.28 : 0.18)) handleX01Dart(25, 1);
+          else handleX01Dart(Math.floor(Math.random() * 20) + 1, 1);
+        } else {
+          const effDoubleOut = m.camdenClassic && p.camdenTier === '251' ? false : m.doubleOut;
+          const shot = pickCpuX01Dart(p, effDoubleOut, m.doubleIn, difficulty);
+          handleX01Dart(shot.base, shot.mult);
+        }
+      } else if (m.mode === 'cricket') {
+        const p = m.players[m.turnIndex];
+        const shot = pickCpuCricketDart(m, p, difficulty);
+        handleCricketDart(shot.base, shot.mult);
+      } else if (m.mode === 'killer') {
+        const p = m.players[m.turnIndex];
+        const shot = pickCpuKillerDart(m, p, difficulty);
+        handleKillerDart(shot.base, shot.mult);
+      } else if (m.mode === 'golf') {
+        if (m.inputMode === 'hole') {
+          const strokes = pickCpuGolfHoleStrokes(m.currentHole, difficulty);
+          handleGolfHoleResult(strokes);
+        } else {
+          const code = pickCpuGolfDart(m.currentHole, m.currentDarts, difficulty);
+          handleGolfDart(code);
+        }
+      } else if (m.mode === 'clock') {
+        const p = m.players[m.turnIndex];
+        const shot = pickCpuClockDart(m, p, difficulty);
+        handleExtraDart(shot.base, shot.mult);
+      } else if (m.mode === 'shanghai') {
+        const p = m.players[m.turnIndex];
+        const shot = pickCpuShanghaiDart(m, p, difficulty);
+        handleExtraDart(shot.base, shot.mult);
+      } else if (m.mode === 'bobs27') {
+        const p = m.players[m.turnIndex];
+        const shot = pickCpuBobs27Dart(m, p, difficulty);
+        handleExtraDart(shot.base, shot.mult);
+      } else if (m.mode === 'bermuda') {
+        const p = m.players[m.turnIndex];
+        const shot = pickCpuBermudaDart(m, p, difficulty);
+        handleExtraDart(shot.base, shot.mult);
+      } else if (m.mode === 'scram') {
+        const p = m.players[m.turnIndex];
+        const shot = pickCpuScramDart(m, p, difficulty);
+        handleExtraDart(shot.base, shot.mult);
+      }
+    }, delay);
+
+    return () => {
+      if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+    };
+  }, [
+    match,
+    handleX01Dart,
+    handleCricketDart,
+    handleKillerDart,
+    handleGolfHoleResult,
+    handleGolfDart,
+    handleExtraDart,
+  ]);
+
+  // Save / Abandon / Resume
+  const handleSaveAndLeave = useCallback(() => {
+    if (!match) return;
+    if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+    VoiceCaller.clear();
+    const entry: SavedGameEntry = {
+      id: match._saveId,
+      label: getSavedGameLabel(match),
+      playersLabel: match.players.map((p) => p.name).join(' vs '),
+      savedAt: new Date().toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      matchData: JSON.parse(JSON.stringify(match)),
+    };
+    const nextSaved = [entry, ...savedGames.filter((g) => g.id !== entry.id)];
+    setSavedGames(nextSaved);
+    persistSavedGames(nextSaved);
+    persistActiveMatch(null);
+    setMatch(null);
+    setConfirmQuitOpen(false);
+    showToast('Game saved. Resume anytime from Play.');
+  }, [match, savedGames, showToast]);
+
+  const handleAbandonMatch = useCallback(() => {
+    if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+    VoiceCaller.clear();
+    if (match) {
+      const nextSaved = savedGames.filter((g) => g.id !== match._saveId);
+      setSavedGames(nextSaved);
+      persistSavedGames(nextSaved);
+    }
+    persistActiveMatch(null);
+    setMatch(null);
+    setConfirmQuitOpen(false);
+    showToast('Match abandoned');
+  }, [match, savedGames, showToast]);
+
+  const handleResumeSaved = useCallback(
+    (id: string) => {
+      const entry = savedGames.find((g) => g.id === id);
+      if (!entry) return;
+      if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+      setMatch(JSON.parse(JSON.stringify(entry.matchData)));
+      showToast(`Resumed ${entry.label}`);
+    },
+    [savedGames, showToast]
+  );
+
+  const handleDeleteSaved = useCallback(
+    (id: string) => {
+      const nextSaved = savedGames.filter((g) => g.id !== id);
+      setSavedGames(nextSaved);
+      persistSavedGames(nextSaved);
+      showToast('Saved game removed');
+    },
+    [savedGames, showToast]
+  );
+
+  // Player CRUD
+  const openNewPlayerModal = useCallback(() => {
+    SoundFX.tap();
+    setPlayerNameInput('');
+    setPlayerColorInput(AVATAR_COLORS[activePlayers.length % AVATAR_COLORS.length]);
+    setPlayerDoubleInput('any');
+    setPlayerModal({ open: true, editing: null });
+  }, [activePlayers.length]);
+
+  const openEditPlayerModal = useCallback((p: PlayerProfile) => {
+    SoundFX.tap();
+    setPlayerNameInput(p.name);
+    setPlayerColorInput(p.color);
+    setPlayerDoubleInput(p.preferredDouble ?? 'any');
+    setPlayerModal({ open: true, editing: p });
+  }, []);
+
+  const handleUpdatePlayerPreferredDouble = useCallback(
+    (playerId: string, pref: PreferredDouble) => {
+      if (isClubMode && activeClubId) {
+        const target = activePlayers.find((p) => p.id === playerId);
+        if (target) {
+          upsertClubPlayer(activeClubId, deviceId, { ...target, preferredDouble: pref }, false).catch(
+            () => showToast('Could not update player in club', true)
+          );
+        }
+      } else {
+        const next = playersRef.current.map((p) =>
+          p.id === playerId ? { ...p, preferredDouble: pref } : p
+        );
+        setPlayers(next);
+        persistPlayers(next);
+      }
+      setMatch((prev) => {
+        if (!prev) return prev;
+        if (!prev.players.some((p) => p.id === playerId)) return prev;
+        const updated = {
+          ...prev,
+          players: prev.players.map((p) =>
+            p.id === playerId ? { ...p, preferredDouble: pref } : p
+          ),
+        } as MatchState;
+        persistActiveMatch(updated);
+        return updated;
+      });
+    },
+    [isClubMode, deviceId, activeClubId, activePlayers, showToast]
+  );
+
+  const playerPreferredDoubles = useMemo<Record<string, PreferredDouble>>(() => {
+    const map: Record<string, PreferredDouble> = {};
+    for (const p of activePlayers) {
+      map[p.id] = p.preferredDouble ?? 'any';
+    }
+    return map;
+  }, [activePlayers]);
+
+  const savePlayerFromModal = useCallback(() => {
+    const trimmed = playerNameInput.trim();
+    if (!trimmed) {
+      showToast('Enter a player name', true);
+      return;
+    }
+    if (playerModal.editing) {
+      const editingId = playerModal.editing.id;
+      const updatedProfile = {
+        ...playerModal.editing,
+        name: trimmed,
+        color: playerColorInput,
+        preferredDouble: playerDoubleInput,
+      };
+      if (isClubMode && activeClubId) {
+        upsertClubPlayer(activeClubId, deviceId, updatedProfile, false)
+          .then(() => showToast('Player synced'))
+          .catch(() => showToast('Could not update club player', true));
+      } else {
+        const next = players.map((p) => (p.id === editingId ? updatedProfile : p));
+        setPlayers(next);
+        persistPlayers(next);
+        showToast('Player updated');
+      }
+      setMatch((prev) => {
+        if (!prev) return prev;
+        if (!prev.players.some((p) => p.id === editingId)) return prev;
+        const updated = {
+          ...prev,
+          players: prev.players.map((p) =>
+            p.id === editingId ? { ...p, preferredDouble: playerDoubleInput } : p
+          ),
+        } as MatchState;
+        persistActiveMatch(updated);
+        return updated;
+      });
+    } else {
+      const newP = ensurePlayerSchema({
+        id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        color: playerColorInput,
+        preferredDouble: playerDoubleInput,
+      });
+      if (isClubMode && activeClubId) {
+        upsertClubPlayer(activeClubId, deviceId, newP, true)
+          .then(() => showToast(`${trimmed} added to club`))
+          .catch(() => showToast('Could not add player to club', true));
+      } else {
+        const next = [...players, newP];
+        setPlayers(next);
+        persistPlayers(next);
+        showToast(`${trimmed} added`);
+      }
+      if (setup.selectedPlayerIds.length < 6) {
+        setSetup((prev) => ({
+          ...prev,
+          selectedPlayerIds: [...prev.selectedPlayerIds, newP.id],
+        }));
+      }
+    }
+    setPlayerModal({ open: false, editing: null });
+  }, [
+    playerNameInput,
+    playerColorInput,
+    playerDoubleInput,
+    playerModal.editing,
+    players,
+    isClubMode,
+    deviceId,
+    activeClubId,
+    setup.selectedPlayerIds.length,
+    showToast,
+  ]);
+
+  const handleConfirmDeletePlayer = useCallback(() => {
+    if (!confirmDeletePlayer) return;
+    const targetId = confirmDeletePlayer.id;
+    if (isClubMode && activeClubId) {
+      deleteClubPlayer(activeClubId, targetId)
+        .then(() => {
+          setSetup((prev) => ({
+            ...prev,
+            selectedPlayerIds: prev.selectedPlayerIds.filter((id) => id !== targetId),
+          }));
+          showToast('Player removed from club');
+        })
+        .catch(() => {
+          showToast('Could not remove player from club', true);
+        });
+      setConfirmDeletePlayer(null);
+      return;
+    }
+    const next = players.filter((p) => p.id !== targetId);
+    setPlayers(next);
+    persistPlayers(next);
+    setSetup((prev) => ({
+      ...prev,
+      selectedPlayerIds: prev.selectedPlayerIds.filter((id) => id !== targetId),
+    }));
+    setConfirmDeletePlayer(null);
+    showToast('Player removed');
+  }, [confirmDeletePlayer, isClubMode, activeClubId, players, showToast]);
+
+  const handleClearPlayerHeatmap = useCallback(
+    (playerId: string, mode: HeatmapFilterMode = 'x01') => {
+      if (isClubMode) {
+        showToast('Club heatmaps are derived from synced matches');
+        return;
+      }
+      const target = playersRef.current.find((p) => p.id === playerId);
+      if (!target) return;
+      const next = playersRef.current.map((p) => {
+        if (p.id !== playerId) return p;
+        if (mode === 'all') {
+          return {
+            ...p,
+            stats: {
+              ...p.stats,
+              heatmap: createEmptyHitMap(),
+              heatmapsByMode: {},
+            },
+          };
+        }
+        if (mode === 'x01') {
+          return {
+            ...p,
+            stats: {
+              ...p.stats,
+              heatmap: createEmptyHitMap(),
+            },
+          };
+        }
+        const nextByMode = { ...(p.stats.heatmapsByMode ?? {}) };
+        delete nextByMode[mode];
+        return {
+          ...p,
+          stats: {
+            ...p.stats,
+            heatmapsByMode: nextByMode,
+          },
+        };
+      });
+      setPlayers(next);
+      persistPlayers(next);
+      SoundFX.tap();
+      showToast(
+        mode === 'all'
+          ? `${target.name}'s heatmaps cleared`
+          : `${target.name}'s ${getHeatmapModeLabel(mode)} heatmap cleared`
+      );
+    },
+    [isClubMode, showToast]
+  );
+
+  const handleDeleteMatch = useCallback(
+    (item: MatchHistoryItem) => {
+      if (isClubMode && activeClubId) {
+        deleteClubMatch(activeClubId, item.id)
+          .then(() => showToast('Match removed from club'))
+          .catch(() => showToast('Could not remove match from club', true));
+        return;
+      }
+      const next = history.filter((h) => h.id !== item.id);
+      setHistory(next);
+      persistHistory(next);
+      showToast('Match removed');
+    },
+    [isClubMode, activeClubId, history, showToast]
+  );
+
+  const handleSavePastCamden = useCallback(
+    (item: MatchHistoryItem) => {
+      const clubModeNow = isClubModeRef.current && Boolean(activeClubIdRef.current);
+      const nextHistory = [item, ...historyRef.current].slice(0, 300);
+      if (clubModeNow && activeClubIdRef.current) {
+        uploadClubMatch(activeClubIdRef.current, deviceIdRef.current, item)
+          .then(() => showToast(`Saved ${item.title} to Championship Hall`))
+          .catch((err) => {
+            console.error('Club Camden match sync failed:', err);
+            setHistory(nextHistory);
+            persistHistory(nextHistory);
+            showToast('Saved locally; club sync failed', true);
+          });
+      } else {
+        setHistory(nextHistory);
+        persistHistory(nextHistory);
+        showToast(`Saved ${item.title} to Championship Hall`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleOpenChampionshipHall = useCallback(() => {
+    setStatsOpenHallToken((t) => t + 1);
+    setActiveTab('stats');
+  }, []);
+
+  const canDeleteHistoryMatch = useCallback(
+    (_item: MatchHistoryItem) => true,
+    []
+  );
+
+  // Shared Club Sync modal handlers (account-free)
+  const localExtraCounts = useMemo(() => {
+    const clubPids = new Set(clubPlayerDocs.map((p) => sanitizeId(p.id, 80)));
+    const clubMids = new Set(clubMatches.map((m) => sanitizeId(m.id, 80)));
+    const clubPracIds = new Set(clubPracticeSessions.map((s) => sanitizeId(s.id, 80)));
+    return {
+      players: players.filter((p) => !clubPids.has(sanitizeId(p.id, 80))).length,
+      matches: history.filter((m) => !clubMids.has(sanitizeId(m.id, 80))).length,
+      practice: practiceStore.sessions.filter(
+        (s) => isActivePracticeKind(s.kind) && !clubPracIds.has(sanitizeId(s.id, 80))
+      ).length,
+    };
+  }, [players, history, practiceStore.sessions, clubPlayerDocs, clubMatches, clubPracticeSessions]);
+
+  const handleCreateClub = useCallback(
+    async (clubName: string, label: string, includeLocal: boolean) => {
+      setClubBusy(true);
+      try {
+        const cleanLabel = label.trim() || deviceName || 'My Phone';
+        saveDeviceName(cleanLabel);
+        setDeviceName(cleanLabel);
+        const clubId = await createSharedClub({
+          deviceId,
+          deviceName: cleanLabel,
+          clubName,
+          initialPlayers: players,
+          initialMatches: history,
+          initialPracticeSessions: practiceStore.sessions.filter((s) =>
+            isActivePracticeKind(s.kind)
+          ),
+          includeLocalData: includeLocal,
+        });
+        setActiveClubId(clubId);
+        showToast(`Club created · Code ${clubId}`);
+      } catch {
+        showToast('Could not create shared club', true);
+      } finally {
+        setClubBusy(false);
+      }
+    },
+    [deviceId, deviceName, players, history, practiceStore.sessions, showToast]
+  );
+
+  const handleJoinClub = useCallback(
+    async (rawCode: string, label: string) => {
+      setClubBusy(true);
+      try {
+        const cleanLabel = label.trim() || deviceName || 'My Phone';
+        saveDeviceName(cleanLabel);
+        setDeviceName(cleanLabel);
+        const res = await joinSharedClub(deviceId, cleanLabel, rawCode);
+        if (!res.ok || !res.clubId) {
+          showToast(res.message, true);
+          return;
+        }
+        setPendingClubCode('');
+        setActiveClubId(res.clubId);
+        showToast(res.message);
+      } catch {
+        showToast('Could not join club. Check the code and try again.', true);
+      } finally {
+        setClubBusy(false);
+      }
+    },
+    [deviceId, deviceName, showToast]
+  );
+
+  const handlePushLocalToClub = useCallback(async () => {
+    if (!activeClubId) return;
+    setClubBusy(true);
+    try {
+      const result = await pushLocalDataToClub({
+        clubId: activeClubId,
+        deviceId,
+        localPlayers: players,
+        localMatches: history,
+        localPracticeSessions: practiceStore.sessions.filter((s) =>
+          isActivePracticeKind(s.kind)
+        ),
+        existingPlayerIds: new Set(clubPlayerDocs.map((p) => sanitizeId(p.id, 80))),
+        existingMatchIds: new Set(clubMatches.map((m) => sanitizeId(m.id, 80))),
+        existingPracticeIds: new Set(clubPracticeSessions.map((s) => sanitizeId(s.id, 80))),
+      });
+      showToast(
+        `Uploaded ${result.playersAdded}p · ${result.matchesAdded}m · ${result.practiceAdded} practice`
+      );
+    } catch {
+      showToast('Failed to upload local history', true);
+    } finally {
+      setClubBusy(false);
+    }
+  }, [
+    activeClubId,
+    deviceId,
+    players,
+    history,
+    practiceStore.sessions,
+    clubPlayerDocs,
+    clubMatches,
+    clubPracticeSessions,
+    showToast,
+  ]);
+
+  const handleLeaveClub = useCallback(async () => {
+    if (!activeClubId) return;
+    const myRole = clubMembers.find((m) => m.uid === deviceId)?.role;
+    setClubBusy(true);
+    try {
+      await leaveSharedClub(deviceId, activeClubId, myRole);
+      setActiveClubId('');
+      showToast('Switched to local device stats');
+    } catch {
+      showToast('Could not switch club', true);
+    } finally {
+      setClubBusy(false);
+    }
+  }, [deviceId, activeClubId, clubMembers, showToast]);
+
+  // Setup helpers
+  const handleToggleSelectPlayer = useCallback((id: string) => {
+    setSetup((prev) => {
+      if (prev.selectedPlayerIds.includes(id)) {
+        return { ...prev, selectedPlayerIds: prev.selectedPlayerIds.filter((x) => x !== id) };
+      }
+      return { ...prev, selectedPlayerIds: [...prev.selectedPlayerIds, id] };
+    });
+  }, []);
+
+  const handleMovePlayer = useCallback((index: number, dir: -1 | 1) => {
+    setSetup((prev) => {
+      const arr = [...prev.selectedPlayerIds];
+      const target = index + dir;
+      if (target < 0 || target >= arr.length) return prev;
+      [arr[index], arr[target]] = [arr[target], arr[index]];
+      return { ...prev, selectedPlayerIds: arr };
+    });
+  }, []);
+
+  const handleRandomizeOrder = useCallback(() => {
+    if (setup.selectedPlayerIds.length < 2) {
+      showToast('Select at least 2 players to shuffle', true);
+      return;
+    }
+    SoundFX.tap();
+    const arr = [...setup.selectedPlayerIds];
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    setSetup((prev) => ({ ...prev, selectedPlayerIds: arr }));
+    const first = activePlayers.find((p) => p.id === arr[0]);
+    showToast(`Order shuffled · ${first ? first.name : 'Player 1'} throws first`);
+  }, [setup.selectedPlayerIds, activePlayers, showToast]);
+
+  const tvCastUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', 'tv');
+    url.searchParams.set('room', tvRoom);
+    return url.toString();
+  }, [tvRoom]);
+
+  const refreshTvStatus = useCallback(() => {
+    fetch(`./api/tv-status?room=${encodeURIComponent(tvRoom)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
+      })
+      .catch(() => {});
+  }, [tvRoom]);
+
+  // Tournament helpers
+  const handleStartTournament = useCallback(() => {
+    const created = createTournament(setup, activePlayers);
+    if ('error' in created) {
+      showToast(created.error, true);
+      return;
+    }
+    setTournament(created);
+    showToast('Tournament bracket generated');
+  }, [setup, activePlayers, showToast]);
+
+  const handlePlayNextTournamentMatch = useCallback(() => {
+    if (!tournament || tournament.champion) return;
+    const round = tournament.rounds[tournament.currentRoundIdx];
+    const nextSlot = round.find((s) => !s.winner && s.p1 && s.p2);
+    if (!nextSlot || !nextSlot.p2) return;
+    setTournament({ ...tournament, activeMatchId: nextSlot.id });
+    startMatch([nextSlot.p1.id, nextSlot.p2.id]);
+  }, [tournament, startMatch]);
+
+  // Backup import/export
+  const handleExportBackup = useCallback(() => {
+    exportBackupJson({ players: activePlayers, history: activeHistory, savedGames, settings });
+    showToast('Backup JSON downloaded');
+  }, [activePlayers, activeHistory, savedGames, settings, showToast]);
+
+  const handleImportBackupText = useCallback(
+    (rawText: string, mode: 'replace' | 'merge' = 'replace'): { ok: boolean; message: string } => {
+      try {
+        const parsed = parseBackupPayload(rawText);
+        const next = mergeBackupData(
+          { players, history, savedGames, settings: settingsRef.current },
+          parsed,
+          mode
+        );
+        if (parsed.players) {
+          setPlayers(next.players);
+          persistPlayers(next.players);
+          setSetup((prev) => {
+            const validIds = new Set(next.players.map((p) => p.id));
+            const kept = prev.selectedPlayerIds.filter((id) => validIds.has(id));
+            return {
+              ...prev,
+              selectedPlayerIds:
+                kept.length > 0 ? kept : next.players.slice(0, 2).map((p) => p.id),
+            };
+          });
+        }
+        if (parsed.history) {
+          setHistory(next.history);
+          persistHistory(next.history);
+        }
+        if (parsed.savedGames) {
+          setSavedGames(next.savedGames);
+          persistSavedGames(next.savedGames);
+        }
+        if (parsed.settings) {
+          setSettings(next.settings);
+          persistSettings(next.settings);
+        }
+        const parts: string[] = [];
+        if (parsed.players) {
+          const names = next.players.map((p) => p.name).slice(0, 4).join(', ');
+          parts.push(
+            `${next.players.length} player${next.players.length === 1 ? '' : 's'} (${names}${next.players.length > 4 ? ', ...' : ''})`
+          );
+        }
+        if (parsed.history) parts.push(`${next.history.length} matches`);
+        if (parsed.savedGames?.length) parts.push(`${next.savedGames.length} saved`);
+        const message = `${mode === 'merge' ? 'Merged' : 'Restored'} ${parts.join(' · ') || 'backup'}`;
+        showToast(message);
+        return { ok: true, message };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Invalid backup JSON';
+        showToast(message, true);
+        return { ok: false, message };
+      }
+    },
+    [players, history, savedGames, showToast]
+  );
+
+  const handleImportBackup = useCallback(
+    async (
+      file: File,
+      mode: 'replace' | 'merge' = 'replace'
+    ): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const text = await file.text();
+        return handleImportBackupText(text, mode);
+      } catch {
+        const message = 'Could not read backup file';
+        showToast(message, true);
+        return { ok: false, message };
+      }
+    },
+    [handleImportBackupText, showToast]
+  );
+
+  // Header Match Title
+  const matchHeaderLabel = match
+    ? match.mode === 'x01'
+      ? match.camdenClassic
+        ? buildCamdenTitle(match.camdenYear || new Date().getFullYear())
+        : `${match.startScore} ${match.doubleOut ? 'Double Out' : 'Straight Out'}`
+      : match.mode === 'golf'
+        ? match.playoffMode === 'sudden_death'
+          ? `Golf Sudden Death #${match.suddenDeathRound}`
+          : match.playoffMode === '19_20'
+            ? `Golf Playoff · Hole ${match.currentHole}`
+            : `Darts Golf · Hole ${match.currentHole}`
+        : ALL_MODE_META[match.mode].label
+    : 'Wicksy Darts';
+
+  if (isTvStandalone) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <TvScoreboardView
+          standalone
+          match={tvPayload.match}
+          label={tvPayload.label}
+          recentWinner={tvPayload.recentWinner}
+          castUrl={tvCastUrl}
+          roomCode={tvRoom}
+        />
+      </MotionConfig>
+    );
+  }
+
+  const activePracticePlayer = useMemo(() => {
+    if (!activePractice) return activePlayers[0] || null;
+    return (
+      activePlayers.find((p) => p.id === activePractice.config.playerId) ||
+      activePlayers[0] ||
+      null
+    );
+  }, [activePractice, activePlayers]);
+
+  const practiceHeaderTitle = activePractice
+    ? activePractice.config.kind === 'checkout'
+      ? 'Checkout Practice'
+      : activePractice.config.kind === 'doubles_clock'
+        ? 'Doubles Clock'
+        : 'Scoring Drill'
+    : '';
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence>
+        {showSplash && <LaunchSplash onComplete={() => setShowSplash(false)} />}
+      </AnimatePresence>
+      <div className="min-h-[100dvh] android-backdrop text-zinc-100 flex justify-center">
+        {/* Centered Android APK Phone Shell */}
+        <div className="w-full max-w-[540px] min-h-[100dvh] android-shell flex flex-col relative shadow-[0_0_100px_rgba(0,0,0,0.85)] md:border-x md:border-white/[0.06]">
+          {/* Sticky Match or Practice Bar */}
+          {match ? (
+            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d]/95 backdrop-blur-xl hairline-b">
+              <div className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-1.5 h-5 rounded-full accent-bg shrink-0" aria-hidden="true" />
+                  <span className="font-display text-[25px] font-black uppercase tracking-tight text-white truncate whitespace-nowrap leading-none">
+                    {matchHeaderLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => {
+                      SoundFX.tap();
+                      setMatchStatsFocusId(null);
+                      setMatchStatsOpen(true);
+                    }}
+                    aria-label="In-match stats"
+                    className="w-9 h-9 rounded-xl surface-key flex items-center justify-center text-zinc-200"
+                  >
+                    <BarChart3 className="w-4 h-4 accent-text" />
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => {
+                      SoundFX.tap();
+                      setCastModalOpen(true);
+                    }}
+                    aria-label="Cast live scoreboard to TV"
+                    className={`relative w-9 h-9 rounded-xl flex items-center justify-center border transition-colors ${
+                      tvViewers > 0
+                        ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
+                        : 'surface-key border-transparent text-zinc-200'
+                    }`}
+                  >
+                    <Cast className="w-4 h-4" />
+                    {tvViewers > 0 && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    )}
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={toggleSound}
+                    aria-label={settings.soundEnabled ? 'Mute sound' : 'Unmute sound'}
+                    className="w-9 h-9 rounded-xl surface-key flex items-center justify-center text-zinc-300"
+                  >
+                    {settings.soundEnabled ? (
+                      <Volume2 className="w-4 h-4 accent-text" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-zinc-500" />
+                    )}
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => setConfirmQuitOpen(true)}
+                    className="h-9 px-3 rounded-xl bg-rose-950/75 border border-rose-700/55 text-rose-100 text-xs font-bold inline-flex items-center justify-center whitespace-nowrap"
+                  >
+                    Exit
+                  </motion.button>
+                </div>
+              </div>
+            </header>
+          ) : activePractice ? (
+            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d]/95 backdrop-blur-xl hairline-b">
+              <div className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-1.5 h-5 rounded-full accent-bg shrink-0" aria-hidden="true" />
+                  <span className="font-display text-[25px] font-black uppercase tracking-tight text-white truncate whitespace-nowrap leading-none">
+                    {practiceHeaderTitle}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {hasLivePracticeProgress && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.92 }}
+                      onClick={() => {
+                        SoundFX.tap();
+                        handleSaveAndLeavePractice();
+                      }}
+                      aria-label="Save practice and leave"
+                      className="h-9 px-2.5 rounded-xl surface-key text-amber-300 text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save
+                    </motion.button>
+                  )}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={toggleSound}
+                    aria-label={settings.soundEnabled ? 'Mute sound' : 'Unmute sound'}
+                    className="w-9 h-9 rounded-xl surface-key flex items-center justify-center text-zinc-300"
+                  >
+                    {settings.soundEnabled ? (
+                      <Volume2 className="w-4 h-4 accent-text" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-zinc-500" />
+                    )}
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={handleExitPracticeTap}
+                    className="h-9 px-3 rounded-xl bg-rose-950/75 border border-rose-700/55 text-rose-100 text-xs font-bold inline-flex items-center justify-center whitespace-nowrap"
+                  >
+                    Exit
+                  </motion.button>
+                </div>
+              </div>
+            </header>
+          ) : null}
+
+          {/* Animated Toast Banner */}
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                key={toast.msg}
+                initial={{ opacity: 0, y: -14, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.96 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                className={`fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none w-[92%] max-w-[440px] ${
+                  match || activePractice
+                    ? 'top-[calc(max(env(safe-area-inset-top,0px),48px)+64px)]'
+                    : 'top-[calc(max(env(safe-area-inset-top,0px),58px)+10px)]'
+                }`}
+              >
+                <div
+                  className={`px-4 py-2.5 rounded-xl shadow-2xl border text-xs font-bold text-center backdrop-blur-xl ${
+                    toast.isError
+                      ? 'bg-rose-950/95 border-rose-500/70 text-rose-100'
+                      : 'bg-[#17171c]/95 accent-border text-white'
+                  }`}
+                >
+                  {toast.msg}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Full-screen Celebration Bursts (180, Ace, Shanghai, Checkout, Bust) */}
+          <CelebrationOverlay burst={burst} />
+
+          {/* Main Scrollable Viewport */}
+          <main
+            className={`flex-1 w-full px-3 sm:px-3.5 flex flex-col ${
+              match || activePractice
+                ? 'pt-3 pb-[calc(max(env(safe-area-inset-bottom,0px),16px)+16px)]'
+                : 'safe-top-gap pb-[calc(76px+max(env(safe-area-inset-bottom,0px),16px))]'
+            }`}
+          >
+            <AnimatePresence mode="wait">
+              {match ? (
+                <motion.div
+                  key={`match_${match.mode}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex-1 flex flex-col"
+                >
+                  <MatchView
+                    match={match}
+                    shakeKey={shakeKey}
+                    inputMode={settings.inputMode}
+                    playerPreferredDoubles={playerPreferredDoubles}
+                    onSetInputMode={(mode) => updateSettings('inputMode', mode)}
+                    onSetMultiplier={handleSetMultiplier}
+                    onUndo={handleUndo}
+                    onX01Dart={handleX01Dart}
+                    onCricketDart={handleCricketDart}
+                    onGolfHoleResult={handleGolfHoleResult}
+                    onGolfDart={handleGolfDart}
+                    onKillerDart={handleKillerDart}
+                    onExtraDart={handleExtraDart}
+                    onOpenStats={(focusId) => {
+                      SoundFX.tap();
+                      setMatchStatsFocusId(focusId ?? null);
+                      setMatchStatsOpen(true);
+                    }}
+                  />
+                </motion.div>
+              ) : activePractice && activePracticePlayer ? (
+                <motion.div
+                  key={`practice_${activePractice.id}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex-1 flex flex-col gap-2.5"
+                >
+                  {activePlayers.length > 1 && (
+                    <div className="surface-card rounded-xl px-3 py-2 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: activePracticePlayer.color }}
+                          />
+                          <span className="text-[11px] text-zinc-400 shrink-0">Practicing as</span>
+                          <span className="text-xs font-bold text-white truncate">
+                            {activePracticePlayer.name}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            SoundFX.tap();
+                            setPracticeSwitchOpen((prev) => !prev);
+                          }}
+                          className="px-2.5 py-1 rounded-lg surface-key text-[11px] font-bold accent-text min-h-[30px] shrink-0 whitespace-nowrap"
+                        >
+                          {practiceSwitchOpen ? 'Done' : 'Switch'}
+                        </button>
+                      </div>
+                      {practiceSwitchOpen && (
+                        <div className="flex flex-wrap gap-1.5 pt-2 hairline-t">
+                          {activePlayers.map((p) => {
+                            const selected = p.id === activePracticePlayer.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  SoundFX.tap();
+                                  setActivePractice((prev) =>
+                                    prev
+                                      ? { ...prev, config: { ...prev.config, playerId: p.id } }
+                                      : null
+                                  );
+                                  setPracticeSwitchOpen(false);
+                                  showToast(`Now practicing as ${p.name}`);
+                                }}
+                                className={`px-3 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 min-h-[36px] ${
+                                  selected
+                                    ? 'accent-soft text-white border-current/40'
+                                    : 'surface-inset text-zinc-300'
+                                }`}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: p.color }}
+                                />
+                                {p.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <PracticeArena
+                    key={activePractice.id}
+                    saveId={activePractice.saveId}
+                    config={activePractice.config}
+                    player={activePracticePlayer}
+                    initialSave={activePractice.initialSave}
+                    inputMode={settings.inputMode}
+                    onSetInputMode={(mode) => updateSettings('inputMode', mode)}
+                    onTriggerBurst={triggerBurst}
+                    onCompleteSession={(record, bestPatch) => {
+                      livePracticeDraftRef.current = null;
+                      setHasLivePracticeProgress(false);
+                      setPracticeSwitchOpen(false);
+                      persistActivePracticeDraft(null);
+                      const prevStore = practiceStoreRef.current;
+                      const clubId =
+                        isClubModeRef.current && activeClubIdRef.current
+                          ? activeClubIdRef.current
+                          : null;
+                      const rollbackRecord: NonNullable<typeof lastPracticeRollbackRef.current> = {
+                        sessionId: record.id,
+                        prevStore,
+                        clubId,
+                        uploadPromise: null,
+                        cancelled: false,
+                      };
+                      if (clubId) {
+                        setPracticeStore((prev) =>
+                          deleteSavedPracticeFromStore(prev, activePractice.saveId)
+                        );
+                        rollbackRecord.uploadPromise = uploadClubPracticeSession(
+                          clubId,
+                          deviceIdRef.current,
+                          record
+                        ).catch(() => {
+                          if (rollbackRecord.cancelled) return;
+                          showToast('Could not sync practice to club — saved locally', true);
+                          setPracticeStore((prev) =>
+                            recordPracticeSession(prev, record, bestPatch, activePractice.saveId)
+                          );
+                        });
+                      } else {
+                        setPracticeStore((prev) =>
+                          recordPracticeSession(prev, record, bestPatch, activePractice.saveId)
+                        );
+                      }
+                      lastPracticeRollbackRef.current = rollbackRecord;
+                    }}
+                    onUndoLastComplete={(sessionId) => {
+                      const rollback = lastPracticeRollbackRef.current;
+                      lastPracticeRollbackRef.current = null;
+                      if (!rollback || rollback.sessionId !== sessionId) return;
+                      rollback.cancelled = true;
+                      if (rollback.clubId) {
+                        const clubId = rollback.clubId;
+                        const removeRemote = () => {
+                          deleteClubPracticeSession(clubId, sessionId).catch(() => {
+                            showToast('Could not remove practice from club sync', true);
+                          });
+                        };
+                        if (rollback.uploadPromise) {
+                          rollback.uploadPromise.finally(removeRemote);
+                        } else {
+                          removeRemote();
+                        }
+                        setPracticeStore((prev) =>
+                          deletePracticeSessionFromStore(prev, sessionId)
+                        );
+                      } else {
+                        setPracticeStore(rollback.prevStore);
+                      }
+                      showToast('Last dart undone — back in drill');
+                    }}
+                    onStateChange={handlePracticeStateChange}
+                    onExit={() => {
+                      lastPracticeRollbackRef.current = null;
+                      livePracticeDraftRef.current = null;
+                      setHasLivePracticeProgress(false);
+                      setPracticeSwitchOpen(false);
+                      persistActivePracticeDraft(null);
+                      setActivePractice(null);
+                    }}
+                    onNotify={showToast}
+                  />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key={activeTab}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex-1"
+                >
+                  {activeTab === 'play' ? (
+                    <PlayView
+                      setup={setup}
+                      players={activePlayers}
+                      savedGames={savedGames}
+                      tournament={tournament}
+                      hubTab={playHubTab}
+                      onChangeHubTab={(tab) => {
+                        SoundFX.tap();
+                        setPlayHubTab(tab);
+                      }}
+                      practiceStore={activePracticeStoreView}
+                      defaultPlayerId={settings.defaultPlayerId}
+                      onSetDefaultPlayer={(pid) => {
+                        const target = activePlayers.find((p) => p.id === pid);
+                        updateSettings('defaultPlayerId', pid);
+                        if (target) showToast(`${target.name} set as this phone's default`);
+                      }}
+                      onStartPractice={(config) => {
+                        const saveId = `psave_${Date.now()}`;
+                        livePracticeDraftRef.current = null;
+                        setHasLivePracticeProgress(false);
+                        setPracticeSwitchOpen(false);
+                        persistActivePracticeDraft(null);
+                        setActivePractice({ id: Date.now(), saveId, config, initialSave: null });
+                      }}
+                      onResumeSavedPractice={handleResumeSavedPractice}
+                      onDeleteSavedPractice={handleDeleteSavedPractice}
+                      onDeletePracticeSession={handleDeletePracticeSession}
+                      onReassignPracticeSession={handleReassignPracticeSession}
+                      onOpenPracticeHistory={() => {
+                        setHistoryScope('practice');
+                        setActiveTab('history');
+                      }}
+                      onUpdateSetup={(patch) => setSetup((prev) => ({ ...prev, ...patch }))}
+                      onTogglePlayer={handleToggleSelectPlayer}
+                      onMovePlayer={handleMovePlayer}
+                      onRandomizeOrder={handleRandomizeOrder}
+                      onOpenNewPlayer={openNewPlayerModal}
+                      onStartMatch={() => startMatch()}
+                      onStartTournament={handleStartTournament}
+                      onPlayNextTournamentMatch={handlePlayNextTournamentMatch}
+                      onCloseTournament={() => setTournament(null)}
+                      onResumeSaved={handleResumeSaved}
+                      onDeleteSaved={handleDeleteSaved}
+                      onOpenChampionshipHall={handleOpenChampionshipHall}
+                      onOpenLogPastCamden={() => setLogPastCamdenOpen(true)}
+                      soundEnabled={settings.soundEnabled}
+                      onToggleSound={toggleSound}
+                    />
+                  ) : activeTab === 'players' ? (
+                    <PlayersView
+                      players={activePlayers}
+                      history={activeHistory}
+                      defaultPlayerId={settings.defaultPlayerId}
+                      onSetDefaultPlayer={(pid) => {
+                        const target = activePlayers.find((p) => p.id === pid);
+                        const next = settings.defaultPlayerId === pid ? undefined : pid;
+                        updateSettings('defaultPlayerId', next);
+                        showToast(
+                          next && target
+                            ? `${target.name} set as this phone's default`
+                            : 'Default phone player cleared'
+                        );
+                      }}
+                      clubName={isClubMode ? activeClub?.name : null}
+                      clubCode={isClubMode ? activeClub?.id : null}
+                      onOpenClubSync={() => setClubSyncOpen(true)}
+                      onAddPlayer={openNewPlayerModal}
+                      onEditPlayer={openEditPlayerModal}
+                      onDeletePlayer={(p) => setConfirmDeletePlayer(p)}
+                      onUpdatePreferredDouble={handleUpdatePlayerPreferredDouble}
+                      onClearPlayerHeatmap={handleClearPlayerHeatmap}
+                    />
+                  ) : activeTab === 'stats' ? (
+                    <StatsView
+                      players={activePlayers}
+                      history={activeHistory}
+                      practiceSessions={activePracticeSessions}
+                      practiceBestsByPlayer={activePracticeBestsByPlayer}
+                      isClubMode={isClubMode}
+                      openHallToken={statsOpenHallToken}
+                      onLogPastCamden={() => setLogPastCamdenOpen(true)}
+                      canDeleteMatch={canDeleteHistoryMatch}
+                      onDeleteMatch={handleDeleteMatch}
+                      onResetAllStats={() => setConfirmResetStats(true)}
+                      onClearPlayerHeatmap={handleClearPlayerHeatmap}
+                    />
+                  ) : activeTab === 'history' ? (
+                    <HistoryView
+                      history={activeHistory}
+                      players={activePlayers}
+                      initialScope={historyScope}
+                      practiceSessions={activePracticeSessions}
+                      onDeletePracticeSession={handleDeletePracticeSession}
+                      onReassignPracticeSession={handleReassignPracticeSession}
+                      onClearPracticeHistory={() => setConfirmClearPractice(true)}
+                      isClubMode={isClubMode}
+                      canDeleteMatch={canDeleteHistoryMatch}
+                      onDeleteMatch={handleDeleteMatch}
+                      onClearHistory={() => setConfirmClearHistory(true)}
+                      onOpenChampionshipHall={handleOpenChampionshipHall}
+                      onOpenLogPastCamden={() => setLogPastCamdenOpen(true)}
+                    />
+                  ) : (
+                    <SettingsView
+                      settings={settings}
+                      players={activePlayers}
+                      clubName={isClubMode ? activeClub?.name : null}
+                      clubCode={isClubMode ? activeClub?.id : null}
+                      clubMembersCount={clubMembers.length}
+                      onOpenClubSync={() => setClubSyncOpen(true)}
+                      onCheckForUpdates={(repo) => runUpdateCheck(true, repo)}
+                      onUpdateSetting={updateSettings}
+                      onExportBackup={handleExportBackup}
+                      onImportBackup={handleImportBackup}
+                      onImportBackupText={handleImportBackupText}
+                      onNotify={showToast}
+                    />
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </main>
+
+          {/* Broadcast Bottom Navigation Dock */}
+          {!match && !activePractice && (
+            <nav
+              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[540px] z-30 bg-[#0d0d10]/96 backdrop-blur-xl hairline-t px-1 safe-bottom grid grid-cols-5"
+              aria-label="Primary navigation"
+            >
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <motion.button
+                    key={item.id}
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => {
+                      if (activeTab !== item.id) {
+                        SoundFX.tap();
+                        setActiveTab(item.id);
+                      }
+                    }}
+                    className={`relative flex flex-col items-center justify-center py-2.5 min-h-[56px] transition-colors ${
+                      active ? 'accent-text' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="nav-active-bar"
+                        transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+                        className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full accent-bg"
+                      />
+                    )}
+                    <motion.span
+                      animate={{ y: active ? -1.5 : 0, scale: active ? 1.08 : 1 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                      className="relative z-10 flex items-center justify-center"
+                    >
+                      <Icon className="w-[19px] h-[19px]" />
+                    </motion.span>
+                    <span className={`text-[10px] tracking-wide mt-1 relative z-10 ${active ? 'font-bold' : 'font-medium'}`}>
+                      {item.label}
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </nav>
+          )}
+        </div>
+
+      {/* Player Create / Edit Modal */}
+      <Modal
+        open={playerModal.open}
+        onClose={() => setPlayerModal({ open: false, editing: null })}
+        title={playerModal.editing ? 'Edit Player' : 'New Player'}
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            savePlayerFromModal();
+          }}
+        >
+          <div className="space-y-1.5">
+            <label htmlFor="player-name" className="block text-xs font-semibold text-zinc-400">
+              Player Name
+            </label>
+            <input
+              id="player-name"
+              type="text"
+              maxLength={20}
+              value={playerNameInput}
+              onChange={(e) => setPlayerNameInput(e.target.value)}
+              placeholder="e.g. Alex"
+              autoFocus
+              className="w-full px-4 py-3 rounded-xl bg-[#0b0b0d] border border-white/12 text-white font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-400">Badge Color</span>
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d0d10] border border-white/[0.12] text-[11px] font-bold text-zinc-200 cursor-pointer">
+                <span
+                  className="w-3.5 h-3.5 rounded-full border border-white/40"
+                  style={{ backgroundColor: playerColorInput }}
+                />
+                <span>Custom</span>
+                <input
+                  type="color"
+                  aria-label="Pick custom player color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(playerColorInput) ? playerColorInput : '#10b981'}
+                  onChange={(e) => setPlayerColorInput(e.target.value)}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-8 gap-2">
+              {AVATAR_COLORS.map((c) => {
+                const selected = c.toLowerCase() === playerColorInput.toLowerCase();
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      SoundFX.tap();
+                      setPlayerColorInput(c);
+                    }}
+                    aria-label={`Select color ${c}`}
+                    className={`w-8 h-8 rounded-full border-2 transition-transform ${
+                      selected
+                        ? 'border-white scale-110 ring-2 ring-white/30'
+                        : c.toLowerCase() === '#f8fafc'
+                          ? 'border-zinc-500/70 opacity-85'
+                          : 'border-transparent opacity-80 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-400">Preferred Finishing Double</span>
+              <span className="text-[11px] font-black accent-text">
+                {ALL_DOUBLE_OPTIONS.find((o) => o.id === playerDoubleInput)?.label ?? 'Standard'}
+              </span>
+            </div>
+            <div className="grid grid-cols-6 gap-1.5 max-h-40 overflow-y-auto pr-0.5">
+              {ALL_DOUBLE_OPTIONS.map((opt) => {
+                const selected = playerDoubleInput === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      SoundFX.tap();
+                      setPlayerDoubleInput(opt.id);
+                    }}
+                    className={`py-2 rounded-lg text-[11px] font-black border transition-colors min-h-[34px] ${
+                      opt.id === 'any' ? 'col-span-2' : ''
+                    } ${
+                      selected
+                        ? 'accent-soft accent-text border-current'
+                        : 'bg-[#0d0d10] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.id === 'any' ? 'Standard' : opt.id}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setPlayerModal({ open: false, editing: null })}
+              className="flex-1 py-3 rounded-xl bg-[#22222a] text-zinc-200 font-bold text-sm min-h-[44px]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="flex-1 py-3 rounded-xl accent-bg font-bold text-sm min-h-[44px]"
+            >
+              Save Player
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Quit / Save Match Modal */}
+      <Modal
+        open={confirmQuitOpen}
+        onClose={() => setConfirmQuitOpen(false)}
+        title="Leave Current Match?"
+        subtitle="Save your progress to resume later, or abandon this match."
+      >
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={handleSaveAndLeave}
+            className="w-full py-3.5 rounded-xl accent-bg font-bold text-sm min-h-[46px]"
+          >
+            Save & Leave
+          </button>
+          <button
+            type="button"
+            onClick={handleAbandonMatch}
+            className="w-full py-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[46px]"
+          >
+            Abandon Match
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmQuitOpen(false)}
+            className="w-full py-3 rounded-xl bg-[#22222a] text-zinc-200 font-bold text-sm min-h-[44px]"
+          >
+            Cancel
+          </button>
+        </div>
+      </Modal>
+
+      {/* Quit / Save Practice Modal */}
+      <Modal
+        open={confirmPracticeQuitOpen}
+        onClose={() => setConfirmPracticeQuitOpen(false)}
+        title="Leave Practice Session?"
+        subtitle="Save your progress to continue later, or discard this session."
+      >
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={handleSaveAndLeavePractice}
+            className="w-full py-3.5 rounded-xl accent-bg font-bold text-sm min-h-[46px]"
+          >
+            Save & Leave
+          </button>
+          <button
+            type="button"
+            onClick={handleAbandonPractice}
+            className="w-full py-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[46px]"
+          >
+            Discard Session
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmPracticeQuitOpen(false)}
+            className="w-full py-3 rounded-xl bg-[#22222a] text-zinc-200 font-bold text-sm min-h-[44px]"
+          >
+            Cancel
+          </button>
+        </div>
+      </Modal>
+
+      {/* Victory Modal */}
+      <Modal
+        open={Boolean(victory)}
+        onClose={() => {
+          lastFinishRollbackRef.current = null;
+          setVictory(null);
+          setMatch(null);
+        }}
+      >
+        {victory && (
+          <div className="text-center space-y-4 py-2 relative overflow-hidden">
+            <div className="relative flex items-center justify-center py-2">
+              {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+                const angle = (i / 8) * Math.PI * 2;
+                return (
+                  <motion.span
+                    key={i}
+                    initial={{ x: 0, y: 0, scale: 0, opacity: 1 }}
+                    animate={{
+                      x: Math.cos(angle) * 52,
+                      y: Math.sin(angle) * 44,
+                      scale: [0, 1.1, 0],
+                      opacity: [1, 1, 0],
+                    }}
+                    transition={{ duration: 0.9, delay: i * 0.04, ease: [0.16, 1, 0.3, 1] }}
+                    className="absolute w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: i % 2 === 0 ? '#fbbf24' : '#34d399' }}
+                  />
+                );
+              })}
+              <motion.div
+                initial={{ scale: 0.5, rotate: -14 }}
+                animate={{ scale: 1, rotate: 0 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 18 }}
+                className="w-20 h-20 rounded-full mx-auto flex items-center justify-center border-2 border-amber-400 shadow-[0_0_32px_rgba(251,191,36,0.4)] relative z-10"
+                style={{ backgroundColor: victory.winner.color }}
+              >
+                <Trophy className="w-10 h-10 text-white" />
+              </motion.div>
+            </div>
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.12 }}
+            >
+              <div className="text-xs font-bold text-amber-400 tracking-wide">Match Winner</div>
+              <h3 className="font-display text-4xl font-bold text-white mt-0.5">
+                {victory.winner.name}
+              </h3>
+              <p className="text-xs text-zinc-300 mt-1">{victory.summaryText}</p>
+            </motion.div>
+            {victory.newBadges && victory.newBadges.length > 0 && (
+              <div className="bg-amber-950/35 border border-amber-500/40 rounded-2xl p-3 text-left space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
+                  <Award className="w-3.5 h-3.5" />
+                  Badge{victory.newBadges.length === 1 ? '' : 's'} Unlocked!
+                </div>
+                <div className="space-y-1 max-h-24 overflow-y-auto">
+                  {victory.newBadges.map((b, i) => (
+                    <div key={`${b.playerName}_${b.title}_${i}`} className="text-xs text-zinc-200">
+                      <span className="font-bold text-white">{b.title}</span>{' '}
+                      <span className="text-zinc-400">· {b.playerName}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {!victory.hasNextTournamentMatch && (
+              <div className="bg-[#0d0d10]/85 border border-white/10 rounded-2xl p-3 space-y-2.5 text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-white">Auto-alternate starter</div>
+                    <div className="text-[10px] text-zinc-400">
+                      Rotate who throws first on rematch
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSetup((prev) => ({
+                        ...prev,
+                        rematchAlternateStarter: prev.rematchAlternateStarter === false,
+                      }))
+                    }
+                    className={`px-3 py-1.5 rounded-lg border text-[11px] font-bold min-h-[34px] shrink-0 transition-colors ${
+                      setup.rematchAlternateStarter !== false
+                        ? 'accent-soft accent-text border-current'
+                        : 'surface-inset text-zinc-400'
+                    }`}
+                  >
+                    {setup.rematchAlternateStarter !== false ? 'On' : 'Off'}
+                  </button>
+                </div>
+
+                {victory.lastMode === 'x01' && (
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.08]">
+                    <select
+                      aria-label="Rematch starting score"
+                      value={setup.x01Score}
+                      onChange={(e) =>
+                        setSetup((prev) => ({ ...prev, x01Score: Number(e.target.value) }))
+                      }
+                      className="bg-[#15151a] border border-white/10 rounded-lg px-2.5 py-2 text-xs font-bold text-white"
+                    >
+                      {[101, 201, 301, 401, 501, 701, 1001].map((n) => (
+                        <option key={n} value={n}>
+                          {n} Start
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Rematch legs to win"
+                      value={setup.legsToWin}
+                      onChange={(e) =>
+                        setSetup((prev) => ({ ...prev, legsToWin: Number(e.target.value) }))
+                      }
+                      className="bg-[#15151a] border border-white/10 rounded-lg px-2.5 py-2 text-xs font-bold text-white"
+                    >
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n} value={n}>
+                          FT {n} {n === 1 ? 'Leg' : 'Legs'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              {victory.hasNextTournamentMatch ? (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    lastFinishRollbackRef.current = null;
+                    setVictory(null);
+                    setMatch(null);
+                    handlePlayNextTournamentMatch();
+                  }}
+                  className="w-full py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-sm min-h-[48px]"
+                >
+                  Next Tournament Match
+                </motion.button>
+              ) : (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    const baseOrder =
+                      victory.playerOrderIds && victory.playerOrderIds.length > 0
+                        ? [...victory.playerOrderIds]
+                        : [...setup.selectedPlayerIds];
+                    const nextOrder =
+                      setup.rematchAlternateStarter !== false && baseOrder.length > 1
+                        ? [...baseOrder.slice(1), baseOrder[0]]
+                        : baseOrder;
+                    if (nextOrder.length > 0 && !victory.wasTeamMode) {
+                      setSetup((prev) => ({ ...prev, selectedPlayerIds: nextOrder }));
+                    }
+                    lastFinishRollbackRef.current = null;
+                    setVictory(null);
+                    startMatch(nextOrder.length > 0 ? nextOrder : undefined);
+                  }}
+                  className="w-full py-3.5 rounded-xl accent-btn font-bold text-sm min-h-[48px]"
+                >
+                  {setup.rematchAlternateStarter !== false &&
+                  (victory.playerOrderIds?.length ?? setup.selectedPlayerIds.length) > 1
+                    ? 'Rematch (Alternate Starter)'
+                    : 'Play Rematch'}
+                </motion.button>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={!match || match.undoStack.length === 0}
+                  onClick={handleUndoFinish}
+                  className="py-3 px-2 rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-sm min-h-[46px] disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  Go Back
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    lastFinishRollbackRef.current = null;
+                    setVictory(null);
+                    setMatch(null);
+                  }}
+                  className="py-3 px-2 rounded-xl surface-key text-zinc-200 font-bold text-sm min-h-[46px]"
+                >
+                  Back to Lobby
+                </motion.button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Delete Player Confirmation */}
+      <Modal
+        open={Boolean(confirmDeletePlayer)}
+        onClose={() => setConfirmDeletePlayer(null)}
+        title={confirmDeletePlayer ? `Delete ${confirmDeletePlayer.name}?` : undefined}
+        subtitle="Their profile and career stats will be removed from this device."
+      >
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={() => setConfirmDeletePlayer(null)}
+            className="flex-1 py-3 rounded-xl bg-[#22222a] text-zinc-200 font-bold text-sm min-h-[44px]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmDeletePlayer}
+            className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[44px]"
+          >
+            Delete
+          </button>
+        </div>
+      </Modal>
+
+      {/* Clear History Confirmation */}
+      <Modal
+        open={confirmClearHistory}
+        onClose={() => setConfirmClearHistory(false)}
+        title="Clear Match History?"
+        subtitle="Career stats stay intact, but saved match logs will be cleared."
+      >
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={() => setConfirmClearHistory(false)}
+            className="flex-1 py-3 rounded-xl bg-[#22222a] text-zinc-200 font-bold text-sm min-h-[44px]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setHistory([]);
+              persistHistory([]);
+              setConfirmClearHistory(false);
+              showToast('Match history cleared');
+            }}
+            className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[44px]"
+          >
+            Clear Log
+          </button>
+        </div>
+      </Modal>
+
+      {/* Clear Practice History Confirmation */}
+      <Modal
+        open={confirmClearPractice}
+        onClose={() => setConfirmClearPractice(false)}
+        title="Clear Practice History?"
+        subtitle="All saved practice sessions, heatmaps, and practice PBs will be cleared."
+      >
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={() => setConfirmClearPractice(false)}
+            className="flex-1 py-3 rounded-xl bg-[#22222a] text-zinc-200 font-bold text-sm min-h-[44px]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPracticeStore(clearPracticeHistoryFromStore());
+              setConfirmClearPractice(false);
+              showToast('Practice history cleared');
+            }}
+            className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[44px]"
+          >
+            Clear Practice
+          </button>
+        </div>
+      </Modal>
+
+      {/* Reset Stats Confirmation */}
+      <Modal
+        open={confirmResetStats}
+        onClose={() => setConfirmResetStats(false)}
+        title="Reset All Career Stats?"
+        subtitle="Profiles remain, while stats across all modes are reset to zero."
+      >
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={() => setConfirmResetStats(false)}
+            className="flex-1 py-3 rounded-xl bg-[#22222a] text-zinc-200 font-bold text-sm min-h-[44px]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const reset = players.map((p) => ({
+                ...p,
+                gamesPlayed: 0,
+                wins: 0,
+                highScore: 0,
+                count180s: 0,
+                bestCheckout: 0,
+                bestGolf: null,
+                stats: createEmptyStats(),
+              }));
+              setPlayers(reset);
+              persistPlayers(reset);
+              setConfirmResetStats(false);
+              showToast('All player stats reset');
+            }}
+            className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[44px]"
+          >
+            Reset Stats
+          </button>
+        </div>
+      </Modal>
+      {/* In-Match Live Stats Drawer & Leg Breakdown */}
+      <MatchStatsDrawer
+        open={matchStatsOpen}
+        match={match}
+        focusPlayerId={matchStatsFocusId}
+        onClose={() => setMatchStatsOpen(false)}
+      />
+
+      {/* Second-Screen Cast to TV Modal (phone keeps scoring normally) */}
+      <CastTvModal
+        open={castModalOpen}
+        onClose={() => setCastModalOpen(false)}
+        castUrl={tvCastUrl}
+        roomCode={tvRoom}
+        viewers={tvViewers}
+        onRefreshStatus={refreshTvStatus}
+        onPreviewTv={() => setTvOverlayOpen(true)}
+        onNotify={showToast}
+      />
+
+      {/* Shared Club Sync Modal */}
+      <ClubSyncModal
+        open={clubSyncOpen}
+        onClose={() => setClubSyncOpen(false)}
+        deviceId={deviceId}
+        deviceName={deviceName}
+        activeClub={isClubMode ? activeClub : null}
+        members={clubMembers}
+        syncedPlayerCount={clubPlayerDocs.length}
+        syncedMatchCount={clubMatches.length}
+        syncedPracticeCount={clubPracticeSessions.length}
+        localExtraPlayersCount={localExtraCounts.players}
+        localExtraMatchesCount={localExtraCounts.matches}
+        localExtraPracticeCount={localExtraCounts.practice}
+        initialJoinCode={pendingClubCode}
+        busy={clubBusy}
+        onCreateClub={handleCreateClub}
+        onJoinClub={handleJoinClub}
+        onPushLocal={handlePushLocalToClub}
+        onLeaveClub={handleLeaveClub}
+        onNotify={showToast}
+      />
+
+      <LogPastCamdenModal
+        open={logPastCamdenOpen}
+        players={activePlayers}
+        onClose={() => setLogPastCamdenOpen(false)}
+        onSave={handleSavePastCamden}
+      />
+
+      {/* Direct-Download App Update Modal */}
+      <Modal
+        open={Boolean(availableUpdate)}
+        onClose={() => setAvailableUpdate(null)}
+        title={availableUpdate ? `Update Available · ${availableUpdate.tagName}` : 'Update Available'}
+        subtitle={`Installed: v${APP_VERSION}${availableUpdate ? ` → New: v${availableUpdate.version}` : ''}`}
+      >
+        {availableUpdate && (
+          <div className="space-y-4">
+            <div className="surface-inset rounded-2xl p-4 space-y-1.5">
+              <div className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none">
+                {availableUpdate.title}
+              </div>
+              <p className="text-xs text-zinc-300 whitespace-pre-wrap leading-relaxed">
+                {availableUpdate.notes || 'A newer Wicksy Darts APK is ready to download and install right over your current app.'}
+              </p>
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Tap <strong className="text-zinc-200">Download APK</strong> below, open the finished file from your notifications, and tap <strong className="text-zinc-200">Update</strong>. Your saved stats and players stay intact.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  dismissUpdateVersion(availableUpdate.version);
+                  setAvailableUpdate(null);
+                }}
+                className="px-4 py-3 rounded-xl surface-key text-zinc-300 font-bold text-sm min-h-[48px]"
+              >
+                Later
+              </button>
+              <a
+                href={availableUpdate.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setAvailableUpdate(null)}
+                className="flex-1 py-3 rounded-xl accent-btn font-bold text-sm min-h-[48px] inline-flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                Download APK
+              </a>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Optional Fullscreen TV Scoreboard Preview */}
+      {tvOverlayOpen && (
+        <TvScoreboardView
+          match={match}
+          label={matchHeaderLabel}
+          recentWinner={tvRecentWinner}
+          castUrl={tvCastUrl}
+          roomCode={tvRoom}
+          onExit={() => setTvOverlayOpen(false)}
+        />
+      )}
+      </div>
+    </MotionConfig>
+  );
+}

@@ -1,0 +1,355 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user preferences and currently joined darts club pointer.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "activeClubId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "Club": {
+      "title": "Club",
+      "description": "Shared darts club workspace identified by a short shareable club code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "ClubMember": {
+      "title": "ClubMember",
+      "description": "Verified club participant record authorizing read/write sync access to club players and matches.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "ClubPlayer": {
+      "title": "ClubPlayer",
+      "description": "Shared player profile roster entry in a darts club; career stats aggregate from club matches.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "preferredDouble": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "color", "preferredDouble", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ClubMatch": {
+      "title": "ClubMatch",
+      "description": "Immutable completed darts match recorded by any club member from their device.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["x01", "cricket", "golf", "killer", "clock", "shanghai", "bobs27", "bermuda", "scram"]
+        },
+        "variant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "subMode": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "winnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "winnerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "scoreboard": {
+          "type": "array"
+        },
+        "perPlayerStats": {
+          "type": "object"
+        },
+        "playerHeatmaps": {
+          "type": "object"
+        },
+        "scoreWormSeries": {
+          "type": "array"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hasCpu": {
+          "type": "boolean"
+        },
+        "recordedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "mode",
+        "variant",
+        "title",
+        "winnerId",
+        "winnerName",
+        "participantIds",
+        "scoreboard",
+        "perPlayerStats",
+        "summary",
+        "date",
+        "recordedByUid",
+        "createdAt"
+      ]
+    },
+    "ClubPracticeSession": {
+      "title": "ClubPracticeSession",
+      "description": "Synced completed practice drill session (checkout, doubles clock, or scoring) belonging to a club player.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "playerColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["checkout", "doubles_clock", "scoring"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "primaryMetric": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "secondaryMetric": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "hitMap": {
+          "type": "object"
+        },
+        "details": {
+          "type": "object"
+        },
+        "recordedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "date",
+        "playerId",
+        "playerName",
+        "playerColor",
+        "kind",
+        "title",
+        "primaryMetric",
+        "secondaryMetric",
+        "summary",
+        "recordedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account state pointing to the user's active shared club."
+    },
+    "/clubs/{clubId}": {
+      "schema": { "$ref": "#/entities/Club" },
+      "description": "Shared darts club metadata keyed by shareable club code."
+    },
+    "/clubs/{clubId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ClubMember" },
+      "description": "Club membership roster used by rules to authorize shared player and match sync."
+    },
+    "/clubs/{clubId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/ClubPlayer" },
+      "description": "Shared player roster synced across all devices in the club."
+    },
+    "/clubs/{clubId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/ClubMatch" },
+      "description": "Append-only completed match history records aggregated into career stats on every member device."
+    },
+    "/clubs/{clubId}/practiceSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ClubPracticeSession" },
+      "description": "Synced completed practice sessions across all devices in the club, supporting player reassignment."
+    }
+  }
+}
