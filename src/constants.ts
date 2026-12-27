@@ -27,7 +27,7 @@ export const BERMUDA_EXTENDED_TARGETS: Array<number | 'DOUBLE' | 'TRIPLE'> = [
   6, 7, 8, 9, 10, 'TRIPLE',
   11, 12, 13, 14, 'DOUBLE',
   15, 16, 17, 'TRIPLE',
-  18, 19, 20,
+  18, 19, 20, 25,
 ];
 
 export const AVATAR_COLORS = [

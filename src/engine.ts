@@ -52,13 +52,48 @@ export function getModeDisplayLabel(filterKey: string): string {
   if (filterKey === 'cricket') return 'Cricket';
   if (filterKey === 'golf') return 'Darts Golf';
   if (filterKey === 'killer') return 'Killer';
-  if (filterKey === 'shanghai') return 'Shanghai';
-  if (filterKey === 'bermuda') return 'Bermuda Triangle';
+  if (filterKey === 'shanghai') return 'Shanghai (All)';
+  if (filterKey === 'shanghai_7') return 'Shanghai 1–7';
+  if (filterKey === 'shanghai_20') return 'Shanghai 1–20';
+  if (filterKey === 'bermuda') return 'Bermuda (All)';
+  if (filterKey === 'bermuda_classic') return 'Bermuda 12–20 & Bull';
+  if (filterKey === 'bermuda_extended') return 'Bermuda 1–20 & Bull';
   if (filterKey === 'clock') return 'Around the Clock';
   if (filterKey === 'bobs27') return "Bob's 27";
   if (filterKey === 'scram') return 'Scram';
   if (filterKey === 'practice') return 'Practice Modes';
   return filterKey;
+}
+
+export function getShanghaiVariantFromHistory(h: MatchHistoryItem): '7' | '20' | null {
+  if (h.mode !== 'shanghai') return null;
+  if (h.variant === 'shanghai_20' || h.subMode === 20) return '20';
+  if (h.variant === 'shanghai_7' || h.subMode === 7) return '7';
+  if (/1[–-]20/.test(h.title || '')) return '20';
+  if (/1[–-]7/.test(h.title || '')) return '7';
+  const maxRoundsPlayed = Math.max(
+    0,
+    ...Object.values(h.perPlayerStats || {}).map((ps) =>
+      typeof ps?.roundsPlayed === 'number' ? ps.roundsPlayed : 0
+    )
+  );
+  if (maxRoundsPlayed > 7) return '20';
+  return '7';
+}
+
+export function getBermudaVariantFromHistory(h: MatchHistoryItem): 'classic' | 'extended' | null {
+  if (h.mode !== 'bermuda') return null;
+  if (h.variant === 'bermuda_extended' || h.subMode === 25 || h.subMode === 20) return 'extended';
+  if (h.variant === 'bermuda_classic' || h.subMode === 12) return 'classic';
+  if (/1[–-]20/.test(h.title || '')) return 'extended';
+  const maxRoundsPlayed = Math.max(
+    0,
+    ...Object.values(h.perPlayerStats || {}).map((ps) =>
+      typeof ps?.roundsPlayed === 'number' ? ps.roundsPlayed : 0
+    )
+  );
+  if (maxRoundsPlayed > 12) return 'extended';
+  return 'classic';
 }
 
 export function getSavedGameLabel(m: MatchState): string {
@@ -716,7 +751,8 @@ export interface ExtraModeBreakdown {
 export function computeExtraModeStats(
   history: MatchHistoryItem[],
   playerId: string,
-  mode: 'shanghai' | 'bermuda' | 'clock' | 'bobs27' | 'scram'
+  mode: 'shanghai' | 'bermuda' | 'clock' | 'bobs27' | 'scram',
+  variantFilter?: 'shanghai_7' | 'shanghai_20' | 'bermuda_classic' | 'bermuda_extended'
 ): ExtraModeBreakdown {
   let games = 0;
   let wins = 0;
@@ -730,6 +766,10 @@ export function computeExtraModeStats(
 
   history.forEach((h) => {
     if (h.mode !== mode) return;
+    if (variantFilter === 'shanghai_7' && getShanghaiVariantFromHistory(h) !== '7') return;
+    if (variantFilter === 'shanghai_20' && getShanghaiVariantFromHistory(h) !== '20') return;
+    if (variantFilter === 'bermuda_classic' && getBermudaVariantFromHistory(h) !== 'classic') return;
+    if (variantFilter === 'bermuda_extended' && getBermudaVariantFromHistory(h) !== 'extended') return;
     if (!Array.isArray(h.participantIds) || !h.participantIds.includes(playerId)) return;
     const ps = h.perPlayerStats?.[playerId];
     games += 1;
@@ -917,12 +957,29 @@ export function extractPlayerMetricsForMode(
 
   if (
     filterKey === 'shanghai' ||
+    filterKey === 'shanghai_7' ||
+    filterKey === 'shanghai_20' ||
     filterKey === 'bermuda' ||
+    filterKey === 'bermuda_classic' ||
+    filterKey === 'bermuda_extended' ||
     filterKey === 'clock' ||
     filterKey === 'bobs27' ||
     filterKey === 'scram'
   ) {
-    const e = computeExtraModeStats(history, safe.id, filterKey);
+    const baseMode =
+      filterKey === 'shanghai_7' || filterKey === 'shanghai_20'
+        ? 'shanghai'
+        : filterKey === 'bermuda_classic' || filterKey === 'bermuda_extended'
+          ? 'bermuda'
+          : filterKey;
+    const variantFilter =
+      filterKey === 'shanghai_7' ||
+      filterKey === 'shanghai_20' ||
+      filterKey === 'bermuda_classic' ||
+      filterKey === 'bermuda_extended'
+        ? filterKey
+        : undefined;
+    const e = computeExtraModeStats(history, safe.id, baseMode, variantFilter);
     const winPct = e.games > 0 ? (e.wins / e.games) * 100 : 0;
 
     if (filterKey === 'clock') {
@@ -1009,7 +1066,11 @@ export function computeHeadToHeadRecord(
     if (filterKey === 'golf' && h.mode !== 'golf') return;
     if (filterKey === 'killer' && h.mode !== 'killer') return;
     if (filterKey === 'shanghai' && h.mode !== 'shanghai') return;
+    if (filterKey === 'shanghai_7' && getShanghaiVariantFromHistory(h) !== '7') return;
+    if (filterKey === 'shanghai_20' && getShanghaiVariantFromHistory(h) !== '20') return;
     if (filterKey === 'bermuda' && h.mode !== 'bermuda') return;
+    if (filterKey === 'bermuda_classic' && getBermudaVariantFromHistory(h) !== 'classic') return;
+    if (filterKey === 'bermuda_extended' && getBermudaVariantFromHistory(h) !== 'extended') return;
     if (filterKey === 'clock' && h.mode !== 'clock') return;
     if (filterKey === 'bobs27' && h.mode !== 'bobs27') return;
     if (filterKey === 'scram' && h.mode !== 'scram') return;

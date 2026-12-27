@@ -1018,10 +1018,18 @@ export default function App() {
       } else if (finishedMatch.mode === 'killer') {
         title = 'Killer';
         variant = 'killer';
-      } else if (finishedMatch.mode === 'bermuda' && finishedMatch.bermudaVariant === 'extended') {
-        title = 'Bermuda Triangle (1–20)';
-        variant = 'bermuda';
-        subMode = 20;
+      } else if (finishedMatch.mode === 'bermuda') {
+        const isExt =
+          finishedMatch.bermudaVariant === 'extended' ||
+          finishedMatch.maxRounds > 12;
+        title = isExt ? 'Bermuda Triangle (1–20 & Bull)' : 'Bermuda Triangle (12–20 & Bull)';
+        variant = isExt ? 'bermuda_extended' : 'bermuda_classic';
+        subMode = isExt ? 25 : 12;
+      } else if (finishedMatch.mode === 'shanghai') {
+        const rounds = finishedMatch.maxRounds === 20 ? 20 : 7;
+        title = rounds === 20 ? 'Shanghai (1–20)' : 'Shanghai (1–7)';
+        variant = rounds === 20 ? 'shanghai_20' : 'shanghai_7';
+        subMode = rounds;
       } else {
         title = ALL_MODE_META[finishedMatch.mode].label;
         variant = finishedMatch.mode;

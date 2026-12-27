@@ -670,7 +670,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             {isCamdenActive
               ? 'Standard players start on 501 and finish on a Double Out (no bull required). Lesser-experienced players start on 251, go out on a Single once total, then must hit a Bullseye to win the tournament.'
               : setup.mode === 'bermuda' && setup.bermudaVariant === 'extended'
-                ? 'Follow 1–5, any Double, 6–10, any Triple, 11–14, any Double, 15–17, any Triple, 18–20 (24 rounds). Hits add points; missing all 3 darts halves your score (rounded up).'
+                ? 'Follow 1–5, any Double, 6–10, any Triple, 11–14, any Double, 15–17, any Triple, 18–20, Bull (25 rounds). Hits add points; missing all 3 darts halves your score (rounded up).'
                 : currentMeta.rules}
           </motion.p>
         </AnimatePresence>
@@ -1044,8 +1044,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       : 'surface-inset text-zinc-400'
                   }`}
                 >
-                  <div className="text-sm font-bold font-mono-stat">1–20 Full</div>
-                  <div className="text-[11px] opacity-75">24 rounds · D/T/D/T</div>
+                  <div className="text-sm font-bold font-mono-stat">1–20 &amp; Bull</div>
+                  <div className="text-[11px] opacity-75">25 rounds · D/T/D/T &amp; Bull</div>
                 </button>
               </div>
               {setup.bermudaVariant === 'extended' && (
@@ -1053,7 +1053,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   1–5 · <span className="text-emerald-300 font-semibold">Double</span> · 6–10 ·{' '}
                   <span className="text-rose-300 font-semibold">Triple</span> · 11–14 ·{' '}
                   <span className="text-emerald-300 font-semibold">Double</span> · 15–17 ·{' '}
-                  <span className="text-rose-300 font-semibold">Triple</span> · 18–20
+                  <span className="text-rose-300 font-semibold">Triple</span> · 18–20 ·{' '}
+                  <span className="text-amber-300 font-semibold">Bull</span>
                 </p>
               )}
             </motion.div>

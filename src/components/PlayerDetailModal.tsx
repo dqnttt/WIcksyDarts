@@ -515,21 +515,35 @@ export const PlayerDetailModal: React.FC<PlayerDetailModalProps> = ({
 
                 {(
                   [
-                    ['shanghai', 'Shanghai'],
-                    ['bermuda', 'Bermuda Triangle'],
-                    ['clock', 'Around the Clock'],
-                    ['bobs27', "Bob's 27"],
-                    ['scram', 'Scram'],
+                    { key: 'shanghai_7', modeId: 'shanghai', label: 'Shanghai · 1–7', variant: 'shanghai_7' },
+                    { key: 'shanghai_20', modeId: 'shanghai', label: 'Shanghai · 1–20', variant: 'shanghai_20' },
+                    { key: 'bermuda_classic', modeId: 'bermuda', label: 'Bermuda · 12–20 & Bull', variant: 'bermuda_classic' },
+                    { key: 'bermuda_extended', modeId: 'bermuda', label: 'Bermuda · 1–20 & Bull', variant: 'bermuda_extended' },
+                    { key: 'clock', modeId: 'clock', label: 'Around the Clock' },
+                    { key: 'bobs27', modeId: 'bobs27', label: "Bob's 27" },
+                    { key: 'scram', modeId: 'scram', label: 'Scram' },
                   ] as const
-                ).map(([modeId, modeLabel]) => {
-                  const st = computeExtraModeStats(history, player.id, modeId);
+                ).map((entry) => {
+                  const st = computeExtraModeStats(
+                    history,
+                    player.id,
+                    entry.modeId,
+                    'variant' in entry ? entry.variant : undefined
+                  );
+                  if (
+                    st.games === 0 &&
+                    (entry.key === 'shanghai_20' || entry.key === 'bermuda_extended')
+                  ) {
+                    return null;
+                  }
+                  const modeId = entry.modeId;
                   return (
                     <div
-                      key={modeId}
+                      key={entry.key}
                       className="bg-[#0d0d10]/75 border border-white/[0.08] rounded-xl p-3 space-y-1.5"
                     >
                       <div className="flex justify-between text-xs font-bold">
-                        <span className="text-white">{modeLabel}</span>
+                        <span className="text-white">{entry.label}</span>
                         <span className="accent-text">
                           {st.wins}W / {st.games}G
                         </span>

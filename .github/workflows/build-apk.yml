@@ -13,6 +13,10 @@ on:
         description: "Optional version (e.g. 0.17) — leave blank to auto-bump"
         required: false
         default: ""
+      release_notes:
+        description: "Optional custom What's New notes — leave blank to auto-list commits"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -28,6 +32,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js 24
         uses: actions/setup-node@v4
@@ -314,6 +320,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEXT_VER: ${{ steps.ver.outputs.version }}
           HAS_SECRET: ${{ steps.sign.outputs.has_secret }}
+          MANUAL_NOTES: ${{ github.event.inputs.release_notes }}
         run: |
           APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$APK_SRC" ]; then
@@ -323,13 +330,41 @@ jobs:
           cp "$APK_SRC" "Wicksy Darts.apk"
 
           BUNDLE_SHA256=$(sha256sum "web-bundle.zip" | awk '{print $1}')
-          NOTES="Wicksy Darts v${NEXT_VER} — supports instant in-app OTA updates (web-bundle.zip) and full APK installs. Bundle SHA-256: ${BUNDLE_SHA256}"
-          if [ "$HAS_SECRET" != "true" ]; then
-            NOTES="${NOTES} (Note: Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades.)"
+
+          TRIMMED_MANUAL=$(printf '%s' "${MANUAL_NOTES:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          CHANGES=""
+          if [ -n "$TRIMMED_MANUAL" ]; then
+            CHANGES="$TRIMMED_MANUAL"
+          else
+            git fetch --tags --force >/dev/null 2>&1 || true
+            PREV_TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --json tagName,isDraft \
+              --jq '[.[] | select(.isDraft == false)][0].tagName // ""' 2>/dev/null || true)
+
+            if [ -n "$PREV_TAG" ] && git rev-parse --verify "${PREV_TAG}^{commit}" >/dev/null 2>&1; then
+              CHANGES=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" | sed '/^[[:space:]]*$/d')
+            else
+              CHANGES=$(git log -n 10 --no-merges --pretty=format:"- %s" | sed '/^[[:space:]]*$/d')
+            fi
+
+            if [ -z "$CHANGES" ]; then
+              CHANGES="- Maintenance update and bug fixes"
+            fi
           fi
+
+          {
+            echo "What's new in v${NEXT_VER}:"
+            echo ""
+            printf '%s\n' "$CHANGES"
+            echo ""
+            echo "Supports instant in-app OTA updates (web-bundle.zip) and full APK installs."
+            echo "Bundle SHA-256: ${BUNDLE_SHA256}"
+            if [ "$HAS_SECRET" != "true" ]; then
+              echo "(Note: Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades.)"
+            fi
+          } > /tmp/release-notes.md
 
           gh release create "v${NEXT_VER}" "Wicksy Darts.apk" "web-bundle.zip" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Wicksy Darts v${NEXT_VER}" \
-            --notes "$NOTES" \
+            --notes-file /tmp/release-notes.md \
             --latest

@@ -52,6 +52,10 @@ const DROPDOWN_MODE_FILTERS = [
   { id: 'cricket', label: 'Cricket' },
   { id: 'killer', label: 'Killer' },
   { id: 'clock', label: 'Around the Clock' },
+  { id: 'shanghai_7', label: 'Shanghai 1–7' },
+  { id: 'shanghai_20', label: 'Shanghai 1–20' },
+  { id: 'bermuda_classic', label: 'Bermuda 12–20 & Bull' },
+  { id: 'bermuda_extended', label: 'Bermuda 1–20 & Bull' },
   { id: 'bobs27', label: "Bob's 27" },
   { id: 'scram', label: 'Scram' },
 ];
@@ -156,7 +160,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
     gameFilter === 'bermuda' ||
     gameFilter === 'scram'
       ? gameFilter
-      : 'x01';
+      : gameFilter.startsWith('shanghai_')
+        ? 'shanghai'
+        : gameFilter.startsWith('bermuda_')
+          ? 'bermuda'
+          : 'x01';
 
   const togglePlayer = (id: string) => {
     setHiddenIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));

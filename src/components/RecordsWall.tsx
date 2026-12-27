@@ -3,7 +3,12 @@ import { motion } from 'framer-motion';
 import { ChevronRight, Flame, Trophy } from 'lucide-react';
 import { SoundFX } from '../audio';
 import { X01_VARIANTS } from '../constants';
-import { formatGolfRel, getModeDisplayLabel } from '../engine';
+import {
+  formatGolfRel,
+  getBermudaVariantFromHistory,
+  getModeDisplayLabel,
+  getShanghaiVariantFromHistory,
+} from '../engine';
 import {
   SCORING_DRILL_PRESETS,
   matchScoringDrillPresetByTitle,
@@ -460,23 +465,80 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
       if (cards.length > 0) result.push({ id: 'killer', title: 'Killer', cards });
     }
 
-    // 5. Individual Party & Practice Modes
+    // 5. Individual Party & Practice Modes (variants kept separate so scores stay apples-to-apples)
     const extraModes: Array<{
-      id: 'shanghai' | 'clock' | 'bobs27' | 'bermuda' | 'scram';
+      id:
+        | 'shanghai_7'
+        | 'shanghai_20'
+        | 'clock'
+        | 'bobs27'
+        | 'bermuda_classic'
+        | 'bermuda_extended'
+        | 'scram';
+      parentId?: 'shanghai' | 'bermuda';
       title: string;
       metricLabel: string;
       modeType: 'high_score' | 'low_darts';
+      matchFn: (h: MatchHistoryItem) => boolean;
     }> = [
-      { id: 'shanghai', title: 'Shanghai', metricLabel: 'Highest Score', modeType: 'high_score' },
-      { id: 'clock', title: 'Around the Clock', metricLabel: 'Fastest Finish', modeType: 'low_darts' },
-      { id: 'bobs27', title: "Bob's 27", metricLabel: 'Highest Score', modeType: 'high_score' },
-      { id: 'bermuda', title: 'Bermuda Triangle', metricLabel: 'Highest Score', modeType: 'high_score' },
-      { id: 'scram', title: 'Scram', metricLabel: 'Highest Score', modeType: 'high_score' },
+      {
+        id: 'shanghai_7',
+        parentId: 'shanghai',
+        title: 'Shanghai · 1–7',
+        metricLabel: 'Highest Score',
+        modeType: 'high_score',
+        matchFn: (h) => getShanghaiVariantFromHistory(h) === '7',
+      },
+      {
+        id: 'shanghai_20',
+        parentId: 'shanghai',
+        title: 'Shanghai · 1–20',
+        metricLabel: 'Highest Score',
+        modeType: 'high_score',
+        matchFn: (h) => getShanghaiVariantFromHistory(h) === '20',
+      },
+      {
+        id: 'clock',
+        title: 'Around the Clock',
+        metricLabel: 'Fastest Finish',
+        modeType: 'low_darts',
+        matchFn: (h) => h.mode === 'clock',
+      },
+      {
+        id: 'bobs27',
+        title: "Bob's 27",
+        metricLabel: 'Highest Score',
+        modeType: 'high_score',
+        matchFn: (h) => h.mode === 'bobs27',
+      },
+      {
+        id: 'bermuda_classic',
+        parentId: 'bermuda',
+        title: 'Bermuda · 12–20 & Bull',
+        metricLabel: 'Highest Score',
+        modeType: 'high_score',
+        matchFn: (h) => getBermudaVariantFromHistory(h) === 'classic',
+      },
+      {
+        id: 'bermuda_extended',
+        parentId: 'bermuda',
+        title: 'Bermuda · 1–20 & Bull',
+        metricLabel: 'Highest Score',
+        modeType: 'high_score',
+        matchFn: (h) => getBermudaVariantFromHistory(h) === 'extended',
+      },
+      {
+        id: 'scram',
+        title: 'Scram',
+        metricLabel: 'Highest Score',
+        modeType: 'high_score',
+        matchFn: (h) => h.mode === 'scram',
+      },
     ];
 
     extraModes.forEach((em) => {
-      if (gameFilter !== 'all' && gameFilter !== em.id) return;
-      const modeHist = history.filter((h) => h.mode === em.id);
+      if (gameFilter !== 'all' && gameFilter !== em.id && gameFilter !== em.parentId) return;
+      const modeHist = history.filter(em.matchFn);
       let top: HolderEntry | null = null;
 
       modeHist.forEach((h) => {

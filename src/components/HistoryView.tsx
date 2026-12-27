@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Crown, ChevronRight, Flame, Plus, Target, Timer, Trash2, TrendingUp, Trophy } from 'lucide-react';
 import { isCamdenClassicMatch } from '../camden';
+import { getBermudaVariantFromHistory, getShanghaiVariantFromHistory } from '../engine';
 import {
   buildPracticeHeatmap,
   getPlayerColorPalette,
@@ -44,9 +45,11 @@ const HISTORY_FILTERS = [
   { id: 'golf', label: 'Golf' },
   { id: 'killer', label: 'Killer' },
   { id: 'clock', label: 'Clock' },
-  { id: 'shanghai', label: 'Shanghai' },
+  { id: 'shanghai_7', label: 'Shanghai 1–7' },
+  { id: 'shanghai_20', label: 'Shanghai 1–20' },
   { id: 'bobs27', label: "Bob's 27" },
-  { id: 'bermuda', label: 'Bermuda' },
+  { id: 'bermuda_classic', label: 'Bermuda 12–20' },
+  { id: 'bermuda_extended', label: 'Bermuda 1–20' },
   { id: 'scram', label: 'Scram' },
 ];
 
@@ -86,6 +89,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       history.filter((item) => {
         if (filter === 'all') return true;
         if (filter === 'camden') return isCamdenClassicMatch(item);
+        if (filter === 'shanghai_7') return getShanghaiVariantFromHistory(item) === '7';
+        if (filter === 'shanghai_20') return getShanghaiVariantFromHistory(item) === '20';
+        if (filter === 'bermuda_classic') return getBermudaVariantFromHistory(item) === 'classic';
+        if (filter === 'bermuda_extended') return getBermudaVariantFromHistory(item) === 'extended';
         return item.mode === filter;
       }),
     [history, filter]
