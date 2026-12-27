@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Smartphone, ChevronRight, Cloud, Copy, Download, Play, RefreshCw, Upload, Volume2 } from 'lucide-react';
 import { getSavedUpdateRepo, saveUpdateRepo } from '../appUpdate';
 import { APP_VERSION } from '../appVersion';
-import { ANNOUNCER_VOICES, normalizeAnnouncerVoice, SoundFX, VoiceCaller } from '../audio';
+import { SoundFX, VoiceCaller } from '../audio';
 import { THEMES } from '../constants';
 import type { AppSettings, PlayerProfile, ThemeId } from '../types';
 
@@ -73,7 +73,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [backupStatus, setBackupStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [updateRepo, setUpdateRepo] = useState<string>(() => getSavedUpdateRepo());
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const selectedVoice = normalizeAnnouncerVoice(settings.voiceName);
   const voiceRate =
     typeof settings.voiceRate === 'number'
       ? Math.max(0.85, Math.min(1.2, settings.voiceRate))
@@ -241,34 +240,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Voice Controls */}
         <div className="pt-3 hairline-t space-y-3">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-zinc-400 block">
-              British Male Voice
-            </label>
-            <div className="space-y-1.5">
-              {ANNOUNCER_VOICES.map((v) => {
-                const active = selectedVoice === v.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => onUpdateSetting('voiceName', v.id)}
-                    className={`w-full px-3 py-2.5 rounded-xl border text-left transition-colors ${
-                      active
-                        ? 'accent-soft border-white/25 text-white'
-                        : 'surface-inset text-zinc-300'
-                    }`}
-                  >
-                    <div className={`text-xs font-bold ${active ? 'accent-text' : 'text-white'}`}>
-                      {v.label}
-                    </div>
-                    <div className="text-[11px] text-zinc-400 mt-0.5">{v.description}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <div className="space-y-1">
             <div className="flex justify-between text-[11px]">
               <span className="text-zinc-400 font-medium">Announcer Volume</span>
@@ -323,7 +294,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => {
                 SoundFX.enabled = true;
                 VoiceCaller.enabled = true;
-                VoiceCaller.voiceName = selectedVoice;
+                VoiceCaller.voiceName = 'ryan';
                 VoiceCaller.rate = voiceRate;
                 VoiceCaller.volume = voiceVolume;
                 VoiceCaller.testCallout();
