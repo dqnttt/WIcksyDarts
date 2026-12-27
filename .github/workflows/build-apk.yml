@@ -122,14 +122,14 @@ jobs:
           EOF
 
       - name: Install web dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Build web app
         run: npm run build
 
       - name: Add Capacitor Android platform
         run: |
-          npm install --no-save --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
           node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.wicksy.darts', appName: 'Wicksy Darts', webDir: 'dist' }, null, 2))"
           if [ ! -d "android" ]; then
             npx cap add android
