@@ -121,6 +121,8 @@ import {
   pickCpuX01Dart,
 } from './cpu';
 import {
+  buildBackupJsonString,
+  copyTextSafely,
   createEmptyHitMap,
   createEmptyStats,
   ensurePlayerSchema,
@@ -3214,9 +3216,57 @@ export default function App() {
   }, [tournament, startMatch]);
 
   // Backup import/export
-  const handleExportBackup = useCallback(() => {
-    exportBackupJson({ players: activePlayers, history: activeHistory, savedGames, settings });
-    showToast('Backup JSON downloaded');
+  const handleExportBackup = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    const res = await exportBackupJson({
+      players: activePlayers,
+      history: activeHistory,
+      savedGames,
+      settings,
+    });
+    if (res.method === 'share') {
+      const msg = `Save "${res.filename}" using Files or Google Drive`;
+      showToast('Backup file ready — choose Files or Drive');
+      return { ok: true, message: msg };
+    }
+    if (res.method === 'download') {
+      const msg = `Downloaded ${res.filename}`;
+      showToast('Backup JSON downloaded');
+      return { ok: true, message: msg };
+    }
+    if (res.method === 'clipboard') {
+      const msg = 'Backup JSON copied to clipboard (save in Notes or paste to restore)';
+      showToast('Backup JSON copied to clipboard');
+      return { ok: true, message: msg };
+    }
+    if (res.method === 'cancelled') {
+      return { ok: false, message: 'Save cancelled' };
+    }
+    showToast('Could not export backup — try Copy JSON instead', true);
+    return { ok: false, message: 'Export failed — try Copy Backup JSON below' };
+  }, [activePlayers, activeHistory, savedGames, settings, showToast]);
+
+  const handleCopyBackup = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    const json = buildBackupJsonString({
+      players: activePlayers,
+      history: activeHistory,
+      savedGames,
+      settings,
+    });
+    const ok = await copyTextSafely(json);
+    if (ok) {
+      const msg = 'Full backup JSON copied to clipboard';
+      showToast(msg);
+      return { ok: true, message: msg };
+    }
+    const msg = 'Could not access clipboard';
+    showToast(msg, true);
+    return { ok: false, message: msg };
   }, [activePlayers, activeHistory, savedGames, settings, showToast]);
 
   const handleImportBackupText = useCallback(
@@ -3813,6 +3863,7 @@ export default function App() {
                       onCheckForUpdates={(repo) => runUpdateCheck(true, repo)}
                       onUpdateSetting={updateSettings}
                       onExportBackup={handleExportBackup}
+                      onCopyBackup={handleCopyBackup}
                       onImportBackup={handleImportBackup}
                       onImportBackupText={handleImportBackupText}
                       onNotify={showToast}

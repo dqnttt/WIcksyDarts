@@ -17,7 +17,8 @@ interface SettingsViewProps {
   onOpenClubSync?: () => void;
   onCheckForUpdates?: (repoOverride?: string) => Promise<void>;
   onUpdateSetting: <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => void;
-  onExportBackup: () => void;
+  onExportBackup: () => Promise<{ ok: boolean; message: string }>;
+  onCopyBackup?: () => Promise<{ ok: boolean; message: string }>;
   onImportBackup: (
     file: File,
     mode?: 'replace' | 'merge'
@@ -70,6 +71,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onCheckForUpdates,
   onUpdateSetting,
   onExportBackup,
+  onCopyBackup,
   onImportBackup,
   onImportBackupText,
   onNotify,
@@ -446,7 +448,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <motion.button
             type="button"
             whileTap={{ scale: 0.95 }}
-            onClick={onExportBackup}
+            onClick={async () => {
+              const res = await onExportBackup();
+              setBackupStatus(res);
+            }}
             className="py-3 rounded-xl accent-btn font-bold text-xs min-h-[46px] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
             <Download className="w-4 h-4 shrink-0" />
@@ -461,6 +466,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Upload className="w-4 h-4 shrink-0" />
             Import File
           </motion.button>
+          {onCopyBackup && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={async () => {
+                const res = await onCopyBackup();
+                setBackupStatus(res);
+              }}
+              className="col-span-2 py-2.5 rounded-xl surface-inset border border-white/10 text-zinc-200 font-bold text-xs min-h-[42px] inline-flex items-center justify-center gap-1.5"
+            >
+              <Copy className="w-3.5 h-3.5 accent-text shrink-0" />
+              Copy Backup JSON
+            </motion.button>
+          )}
           <input
             ref={fileRef}
             type="file"

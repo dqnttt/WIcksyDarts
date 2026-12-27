@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { HEATMAP_MODES, IDB_CONFIG, STORAGE_KEYS, THEMES, X01_VARIANTS } from './constants';
 import type {
   AppSettings,
@@ -362,13 +365,15 @@ export function persistActiveMatch(match: MatchState | null): void {
   }
 }
 
-export function exportBackupJson(data: {
+export interface BackupExportInput {
   players: PlayerProfile[];
   history: MatchHistoryItem[];
   savedGames: SavedGameEntry[];
   settings: AppSettings;
-}): void {
-  const payload = JSON.stringify(
+}
+
+export function buildBackupJsonString(data: BackupExportInput): string {
+  return JSON.stringify(
     {
       app: 'wicksy-darts',
       version: 2,
@@ -378,15 +383,84 @@ export function exportBackupJson(data: {
     null,
     2
   );
-  const blob = new Blob([payload], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `wicksy-darts-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+}
+
+export async function copyTextSafely(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function exportBackupJson(data: BackupExportInput): Promise<{
+  ok: boolean;
+  method: 'share' | 'download' | 'clipboard' | 'cancelled' | 'error';
+  filename: string;
+}> {
+  const payload = buildBackupJsonString(data);
+  const filename = `wicksy-darts-backup-${new Date().toISOString().slice(0, 10)}.json`;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const written = await Filesystem.writeFile({
+        path: filename,
+        data: payload,
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+      await Share.share({
+        title: 'Wicksy Darts Backup',
+        text: 'Save this Wicksy Darts backup file to Files or Google Drive.',
+        url: written.uri,
+        dialogTitle: 'Save Wicksy Darts Backup',
+      });
+      return { ok: true, method: 'share', filename };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (/cancel|abort|dismiss/i.test(msg)) {
+        return { ok: false, method: 'cancelled', filename };
+      }
+      // Fallback: copy directly to clipboard if native plugin is missing or blocked
+      const copied = await copyTextSafely(payload);
+      if (copied) return { ok: true, method: 'clipboard', filename };
+      return { ok: false, method: 'error', filename };
+    }
+  }
+
+  try {
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { ok: true, method: 'download', filename };
+  } catch {
+    const copied = await copyTextSafely(payload);
+    if (copied) return { ok: true, method: 'clipboard', filename };
+    return { ok: false, method: 'error', filename };
+  }
 }
 
 export interface ParsedBackupPayload {
