@@ -669,7 +669,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
           >
             {isCamdenActive
               ? 'Standard players start on 501 and finish on a Double Out (no bull required). Lesser-experienced players start on 251, go out on a Single once total, then must hit a Bullseye to win the tournament.'
-              : currentMeta.rules}
+              : setup.mode === 'bermuda' && setup.bermudaVariant === 'extended'
+                ? 'Follow 1–5, any Double, 6–10, any Triple, 11–14, any Double, 15–17, any Triple, 18–20 (24 rounds). Hits add points; missing all 3 darts halves your score (rounded up).'
+                : currentMeta.rules}
           </motion.p>
         </AnimatePresence>
 
@@ -1008,6 +1010,52 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   <div className="text-[11px] opacity-75">Full 20 rounds</div>
                 </button>
               </div>
+            </motion.div>
+          )}
+
+          {setup.mode === 'bermuda' && (
+            <motion.div
+              key="rules-bermuda"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              className="pt-3 hairline-t space-y-2"
+            >
+              <div className="text-xs font-semibold text-zinc-400">Target sequence</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSetup({ bermudaVariant: 'classic' })}
+                  className={`p-3 rounded-lg border text-left ${
+                    setup.bermudaVariant !== 'extended'
+                      ? 'accent-soft text-white'
+                      : 'surface-inset text-zinc-400'
+                  }`}
+                >
+                  <div className="text-sm font-bold font-mono-stat">12–20 &amp; Bull</div>
+                  <div className="text-[11px] opacity-75">Classic · 12 rounds</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSetup({ bermudaVariant: 'extended' })}
+                  className={`p-3 rounded-lg border text-left ${
+                    setup.bermudaVariant === 'extended'
+                      ? 'accent-soft text-white'
+                      : 'surface-inset text-zinc-400'
+                  }`}
+                >
+                  <div className="text-sm font-bold font-mono-stat">1–20 Full</div>
+                  <div className="text-[11px] opacity-75">24 rounds · D/T/D/T</div>
+                </button>
+              </div>
+              {setup.bermudaVariant === 'extended' && (
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  1–5 · <span className="text-emerald-300 font-semibold">Double</span> · 6–10 ·{' '}
+                  <span className="text-rose-300 font-semibold">Triple</span> · 11–14 ·{' '}
+                  <span className="text-emerald-300 font-semibold">Double</span> · 15–17 ·{' '}
+                  <span className="text-rose-300 font-semibold">Triple</span> · 18–20
+                </p>
+              )}
             </motion.div>
           )}
 

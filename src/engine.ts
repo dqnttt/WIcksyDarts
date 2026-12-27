@@ -1,5 +1,6 @@
 import {
   ALL_MODE_META,
+  BERMUDA_EXTENDED_TARGETS,
   BERMUDA_TARGETS,
   BOARD_SECTORS,
   CHECKOUTS,
@@ -513,13 +514,17 @@ export function createMatchState(
     };
   }
 
+  const bermudaVariant = setup.bermudaVariant === 'extended' ? 'extended' : 'classic';
+  const bermudaTargets =
+    bermudaVariant === 'extended' ? BERMUDA_EXTENDED_TARGETS : BERMUDA_TARGETS;
+
   const maxRounds =
     mode === 'shanghai'
       ? setup.shanghaiMaxRounds || 7
       : mode === 'bobs27'
         ? 21
         : mode === 'bermuda'
-          ? BERMUDA_TARGETS.length
+          ? bermudaTargets.length
           : mode === 'scram'
             ? 2
             : 99;
@@ -550,7 +555,8 @@ export function createMatchState(
     turnHistory: [],
     clockBullDoubleOnly: Boolean(setup.clockBullDoubleOnly),
     clockDoubleTripleSkips: setup.clockDoubleTripleSkips !== false,
-    berTargets: [...BERMUDA_TARGETS],
+    berTargets: [...bermudaTargets],
+    bermudaVariant,
     scramStopperIdx: 0,
     scramHalf: 1,
     scramClosed: { 15: false, 16: false, 17: false, 18: false, 19: false, 20: false, 25: false },

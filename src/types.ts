@@ -178,6 +178,7 @@ export interface MatchSetup {
   clockBullDoubleOnly: boolean;
   clockDoubleTripleSkips: boolean;
   shanghaiMaxRounds: 7 | 20;
+  bermudaVariant?: 'classic' | 'extended';
   x01Score: number;
   doubleOut: boolean;
   doubleIn: boolean;
@@ -464,6 +465,7 @@ export interface ExtraMatchState {
   clockBullDoubleOnly: boolean;
   clockDoubleTripleSkips: boolean;
   berTargets: Array<number | 'DOUBLE' | 'TRIPLE'>;
+  bermudaVariant?: 'classic' | 'extended';
   scramStopperIdx: number;
   scramHalf: number;
   scramClosed: Record<number, boolean>;

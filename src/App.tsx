@@ -244,6 +244,7 @@ export default function App() {
     clockBullDoubleOnly: false,
     clockDoubleTripleSkips: true,
     shanghaiMaxRounds: 7,
+    bermudaVariant: 'classic',
     x01Score: 501,
     doubleOut: true,
     doubleIn: false,
@@ -1017,6 +1018,10 @@ export default function App() {
       } else if (finishedMatch.mode === 'killer') {
         title = 'Killer';
         variant = 'killer';
+      } else if (finishedMatch.mode === 'bermuda' && finishedMatch.bermudaVariant === 'extended') {
+        title = 'Bermuda Triangle (1–20)';
+        variant = 'bermuda';
+        subMode = 20;
       } else {
         title = ALL_MODE_META[finishedMatch.mode].label;
         variant = finishedMatch.mode;
