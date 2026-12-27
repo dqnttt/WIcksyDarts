@@ -4,9 +4,11 @@ import {
   Check,
   Cloud,
   Copy,
+  Crown,
   Link2,
   Plus,
   RefreshCw,
+  Trash2,
   Upload,
   Users,
 } from 'lucide-react';
@@ -32,6 +34,8 @@ interface ClubSyncModalProps {
   onJoinClub: (code: string, deviceName: string) => Promise<void>;
   onPushLocal: () => Promise<void>;
   onLeaveClub: () => Promise<void>;
+  onReclaimOwner: () => Promise<void>;
+  onRemoveMember: (memberUid: string) => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -54,6 +58,8 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
   onJoinClub,
   onPushLocal,
   onLeaveClub,
+  onReclaimOwner,
+  onRemoveMember,
   onNotify,
 }) => {
   const [clubName, setClubName] = useState('Wicksy Darts Club');
@@ -62,6 +68,7 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
   const [includeLocal, setIncludeLocal] = useState(true);
   const [copiedKey, setCopiedKey] = useState<'code' | 'link' | null>(null);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [confirmReclaim, setConfirmReclaim] = useState(false);
 
   useEffect(() => {
     if (initialJoinCode) setJoinCode(initialJoinCode);
@@ -223,28 +230,85 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
                   Phones Connected ({members.length})
                 </span>
               </div>
-              <div className="space-y-1.5 max-h-32 overflow-y-auto">
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
                 {members.map((m) => (
                   <div
                     key={m.uid}
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#0d0d10] text-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0d0d10] text-xs"
                   >
                     <span className="font-semibold text-white truncate">
                       {m.displayName}
                       {m.uid === deviceId ? ' (This phone)' : ''}
                     </span>
-                    <span
-                      className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
-                        m.role === 'owner'
-                          ? 'bg-amber-950/60 text-amber-300'
-                          : 'bg-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      {m.role}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                          m.role === 'owner'
+                            ? 'bg-amber-950/60 text-amber-300'
+                            : 'bg-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {m.role}
+                      </span>
+                      {m.role !== 'owner' && m.uid !== deviceId && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void onRemoveMember(m.uid)}
+                          title="Remove stale phone"
+                          aria-label={`Remove ${m.displayName}`}
+                          className="p-1 rounded-md text-zinc-400 hover:text-rose-400 hover:bg-rose-950/40 transition-colors disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
+
+              {activeClub.ownerUid !== deviceId && (
+                <div className="pt-1 border-t border-white/10 space-y-2">
+                  {!confirmReclaim ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmReclaim(true)}
+                      className="w-full py-2 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-45"
+                    >
+                      <Crown className="w-3.5 h-3.5" />
+                      Reinstalled? Claim Owner Phone Back
+                    </button>
+                  ) : (
+                    <div className="rounded-lg bg-amber-950/40 border border-amber-400/35 p-2.5 space-y-2">
+                      <p className="text-[11px] text-amber-100 leading-snug">
+                        Switch this phone back to the original <strong>Owner</strong> slot and remove this duplicate member entry?
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmReclaim(false)}
+                          className="px-3 py-1.5 rounded-lg surface-key text-[11px] font-bold text-zinc-300"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirmReclaim(false);
+                            void onReclaimOwner();
+                          }}
+                          className="flex-1 py-1.5 rounded-lg bg-amber-400 text-zinc-950 text-[11px] font-bold disabled:opacity-50"
+                        >
+                          {busy ? 'Restoring...' : 'Confirm Owner'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <button

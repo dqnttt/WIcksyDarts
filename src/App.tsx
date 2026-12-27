@@ -43,6 +43,8 @@ import {
   normalizeClubCodeInput,
   pushLocalDataToClub,
   reassignClubPracticePlayer,
+  reclaimClubOwner,
+  removeClubMember,
   sanitizeId,
   saveActiveClubId,
   saveDeviceName,
@@ -332,7 +334,7 @@ export default function App() {
   const tvChannelRef = useRef<BroadcastChannel | null>(null);
 
   // Account-free Shared Club Sync state (backed by local device ID + Firestore club code)
-  const deviceId = useMemo(() => getOrCreateDeviceId(), []);
+  const [deviceId, setDeviceId] = useState<string>(() => getOrCreateDeviceId());
   const [deviceName, setDeviceName] = useState<string>(() => getSavedDeviceName());
   const [activeClubId, setActiveClubId] = useState<string>(() => getSavedClubId());
   const [activeClub, setActiveClub] = useState<ClubInfo | null>(null);
@@ -3142,6 +3144,45 @@ export default function App() {
     }
   }, [deviceId, activeClubId, clubMembers, showToast]);
 
+  const handleReclaimClubOwner = useCallback(async () => {
+    if (!activeClubId) return;
+    setClubBusy(true);
+    try {
+      const res = await reclaimClubOwner({
+        clubId: activeClubId,
+        currentDeviceId: deviceId,
+        displayName: deviceName,
+      });
+      if (!res.ok || !res.ownerUid) {
+        showToast(res.message, true);
+        return;
+      }
+      setDeviceId(res.ownerUid);
+      if (res.displayName) setDeviceName(res.displayName);
+      showToast(res.message);
+    } catch {
+      showToast('Could not reclaim owner on this phone', true);
+    } finally {
+      setClubBusy(false);
+    }
+  }, [activeClubId, deviceId, deviceName, showToast]);
+
+  const handleRemoveClubMember = useCallback(
+    async (memberUid: string) => {
+      if (!activeClubId) return;
+      setClubBusy(true);
+      try {
+        await removeClubMember(activeClubId, memberUid);
+        showToast('Removed phone from club');
+      } catch {
+        showToast('Could not remove phone from club', true);
+      } finally {
+        setClubBusy(false);
+      }
+    },
+    [activeClubId, showToast]
+  );
+
   // Setup helpers
   const handleToggleSelectPlayer = useCallback((id: string) => {
     setSetup((prev) => {
@@ -4474,6 +4515,8 @@ export default function App() {
         onJoinClub={handleJoinClub}
         onPushLocal={handlePushLocalToClub}
         onLeaveClub={handleLeaveClub}
+        onReclaimOwner={handleReclaimClubOwner}
+        onRemoveMember={handleRemoveClubMember}
         onNotify={showToast}
       />
 

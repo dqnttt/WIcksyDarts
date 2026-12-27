@@ -61,6 +61,17 @@ export function getOrCreateDeviceId(): string {
   }
 }
 
+export function saveDeviceId(deviceId: string): string {
+  const clean = sanitizeId(deviceId, 80);
+  if (typeof window === 'undefined') return clean;
+  try {
+    window.localStorage.setItem(DEVICE_ID_KEY, clean);
+  } catch {
+    // ignore storage errors
+  }
+  return clean;
+}
+
 export function getSavedDeviceName(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -523,6 +534,71 @@ export async function leaveSharedClub(
     saveActiveClubId('');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `clubs/${clubId}/members/${deviceId}`);
+  }
+}
+
+export async function removeClubMember(clubId: string, memberUid: string): Promise<void> {
+  const cleanUid = sanitizeId(memberUid, 128);
+  const path = `clubs/${clubId}/members/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'clubs', clubId, 'members', cleanUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function reclaimClubOwner(params: {
+  clubId: string;
+  currentDeviceId: string;
+  displayName?: string;
+}): Promise<{ ok: boolean; ownerUid?: string; displayName?: string; message: string }> {
+  const { clubId, currentDeviceId, displayName } = params;
+  try {
+    const clubSnap = await getDoc(doc(db, 'clubs', clubId));
+    if (!clubSnap.exists()) {
+      return { ok: false, message: 'Club not found.' };
+    }
+    const ownerUid = sanitizeId(String(clubSnap.data().ownerUid || ''), 128);
+    if (!ownerUid) {
+      return { ok: false, message: 'Club owner ID is missing.' };
+    }
+
+    const ownerMemberRef = doc(db, 'clubs', clubId, 'members', ownerUid);
+    const ownerSnap = await getDoc(ownerMemberRef);
+    const existingLabel = ownerSnap.exists()
+      ? String(ownerSnap.data().displayName || '')
+      : '';
+    const nextLabel = displayName?.trim()
+      ? safeDeviceLabel(displayName)
+      : existingLabel || 'Owner Phone';
+
+    if (!ownerSnap.exists()) {
+      await setDoc(ownerMemberRef, {
+        uid: ownerUid,
+        displayName: nextLabel,
+        role: 'owner',
+        joinedAt: serverTimestamp(),
+      });
+    } else if (displayName?.trim() && existingLabel !== nextLabel) {
+      await updateDoc(ownerMemberRef, { displayName: nextLabel });
+    }
+
+    const cleanCurrent = sanitizeId(currentDeviceId, 128);
+    if (cleanCurrent && cleanCurrent !== ownerUid) {
+      await deleteDoc(doc(db, 'clubs', clubId, 'members', cleanCurrent)).catch(() => {});
+    }
+
+    saveDeviceId(ownerUid);
+    saveDeviceName(nextLabel);
+
+    return {
+      ok: true,
+      ownerUid,
+      displayName: nextLabel,
+      message: 'Restored as Club Owner on this phone',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `clubs/${clubId}/members`);
   }
 }
 
