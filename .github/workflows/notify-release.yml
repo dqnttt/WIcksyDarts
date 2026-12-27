@@ -1,0 +1,22 @@
+name: Notify Release
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send ntfy notification
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          RELEASE_NAME: ${{ github.event.release.name || github.event.release.tag_name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          curl \
+            -H "Title: New Release: $REPO_NAME" \
+            -H "Click: $RELEASE_URL" \
+            -d "$RELEASE_NAME is now live." \
+            "https://ntfy.sh/$NTFY_TOPIC"
