@@ -164,6 +164,7 @@ jobs:
           if [ -f "public/icon-512.png" ]; then
             for dir in android/app/src/main/res/mipmap-*; do
               [ -d "$dir" ] || continue
+              case "$dir" in *anydpi*) continue ;; esac
               rm -f "$dir"/ic_launcher*.webp
               cp -f public/icon-512.png "$dir/ic_launcher.png" 2>/dev/null || true
               cp -f public/icon-512.png "$dir/ic_launcher_round.png" 2>/dev/null || true
