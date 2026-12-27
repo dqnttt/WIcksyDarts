@@ -179,6 +179,21 @@ jobs:
             bg = bg.replace(/#[0-9a-fA-F]{6,8}/, '#0B0B0D');
             fs.writeFileSync(bgPath, bg, 'utf8');
           }
+
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          if (fs.existsSync(manifestPath)) {
+            let manifest = fs.readFileSync(manifestPath, 'utf8');
+            if (/android:name="\.MainActivity"/.test(manifest)) {
+              manifest = manifest.replace(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/, (tag) => {
+                if (/android:screenOrientation=/.test(tag)) {
+                  return tag.replace(/android:screenOrientation="[^"]*"/, 'android:screenOrientation="portrait"');
+                }
+                return tag.replace(/>$/, '\n            android:screenOrientation="portrait">');
+              });
+              fs.writeFileSync(manifestPath, manifest, 'utf8');
+              console.log('Locked MainActivity to portrait orientation.');
+            }
+          }
           EOF
 
           if [ -f "public/icon-512.png" ]; then
