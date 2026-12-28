@@ -4555,14 +4555,6 @@ export default function App() {
                       soundEnabled={settings.soundEnabled}
                       showTournamentBracket={settings.showTournamentBracket !== false}
                       onToggleSound={toggleSound}
-                      onOpenWatchTv={() => {
-                        SoundFX.tap();
-                        setTvWatchRoomCode(
-                          isClubMode && activeClubId ? getClubTvRoomCode(activeClubId) : ''
-                        );
-                        setTvOverlayOpen(true);
-                      }}
-                      activeClubName={isClubMode ? activeClub?.name : null}
                     />
                   ) : activeTab === 'players' ? (
                     <Suspense fallback={null}>

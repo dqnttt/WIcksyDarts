@@ -271,6 +271,8 @@ export async function checkForAppUpdate(options?: {
     const rawBody = typeof data.body === 'string' ? data.body : '';
     const cleanedNotes = rawBody
       .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<!--[\s\S]*$/g, '')
+      .replace(/\s*\(?\s*bundle\s*sha-?256\s*[:=]\s*[a-f0-9]{64}\s*\)?\s*/gi, ' ')
       .split(/\r?\n/)
       .filter((line) => {
         const trimmed = line.trim();
@@ -280,6 +282,14 @@ export async function checkForAppUpdate(options?: {
         if (/^\(?\s*note:\s*add\s+android_debug_keystore_base64/i.test(trimmed)) return false;
         return true;
       })
+      .map((line) =>
+        line
+          .replace(
+            /^([ \t]*(?:[-*•][ \t]+)?)(?:refactor|feat|fix|chore|perf|style|docs|build|ci|test|revert)(?:\([^)]*\))?!?\s*:\s*/i,
+            '$1'
+          )
+          .replace(/[ \t]+$/g, '')
+      )
       .join('\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();

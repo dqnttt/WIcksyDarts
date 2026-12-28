@@ -11,7 +11,6 @@ import {
   Target,
   Trash2,
   Trophy,
-  Tv,
   Users,
   Volume2,
   VolumeX,
@@ -70,8 +69,6 @@ interface PlayViewProps {
   soundEnabled: boolean;
   showTournamentBracket?: boolean;
   onToggleSound: () => void;
-  onOpenWatchTv?: () => void;
-  activeClubName?: string | null;
 }
 
 const PRIMARY_MODES: Array<{ id: GameMode; label: string; desc: string }> = [
@@ -118,8 +115,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
   soundEnabled,
   showTournamentBracket = true,
   onToggleSound,
-  onOpenWatchTv,
-  activeClubName,
 }) => {
   const [handicapsOpen, setHandicapsOpen] = React.useState(false);
   const isCamdenActive = setup.mode === 'x01' && Boolean(setup.camdenClassic);
@@ -556,19 +551,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </motion.button>
           )}
         </div>
-
-        {onOpenWatchTv && (
-          <button
-            type="button"
-            onClick={onOpenWatchTv}
-            className="w-full px-3 py-2.5 rounded-xl border surface-card text-xs font-bold text-zinc-200 hover:text-white min-h-[42px] inline-flex items-center justify-center gap-1.5"
-          >
-            <Tv className="w-3.5 h-3.5 accent-text shrink-0" />
-            <span className="truncate">
-              {activeClubName ? 'Watch Club TV' : 'Watch TV Screen'}
-            </span>
-          </button>
-        )}
       </div>
 
       {/* Format & Rules Console */}

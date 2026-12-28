@@ -329,7 +329,9 @@ jobs:
           fi
           cp "$APK_SRC" "Wicksy Darts.apk"
 
-          BUNDLE_SHA256=$(sha256sum "web-bundle.zip" | awk '{print $1}')
+          if [ "$HAS_SECRET" != "true" ]; then
+            echo "::warning::Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades."
+          fi
 
           TRIMMED_MANUAL=$(printf '%s' "${MANUAL_NOTES:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
           CHANGES=""
@@ -341,9 +343,9 @@ jobs:
               --jq '[.[] | select(.isDraft == false)][0].tagName // ""' 2>/dev/null || true)
 
             if [ -n "$PREV_TAG" ] && git rev-parse --verify "${PREV_TAG}^{commit}" >/dev/null 2>&1; then
-              CHANGES=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" | sed '/^[[:space:]]*$/d')
+              CHANGES=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" | sed -E 's/^- (refactor|feat|fix|chore|perf|style|docs|build|ci|test|revert)(\([^)]*\))?!?:[[:space:]]*/- /i; /^[[:space:]]*$/d')
             else
-              CHANGES=$(git log -n 10 --no-merges --pretty=format:"- %s" | sed '/^[[:space:]]*$/d')
+              CHANGES=$(git log -n 10 --no-merges --pretty=format:"- %s" | sed -E 's/^- (refactor|feat|fix|chore|perf|style|docs|build|ci|test|revert)(\([^)]*\))?!?:[[:space:]]*/- /i; /^[[:space:]]*$/d')
             fi
 
             if [ -z "$CHANGES" ]; then
@@ -355,11 +357,6 @@ jobs:
             echo "What's new in v${NEXT_VER}:"
             echo ""
             printf '%s\n' "$CHANGES"
-            echo ""
-            echo "<!-- Bundle SHA-256: ${BUNDLE_SHA256} -->"
-            if [ "$HAS_SECRET" != "true" ]; then
-              echo "<!-- Note: Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades. -->"
-            fi
           } > /tmp/release-notes.md
 
           gh release create "v${NEXT_VER}" "Wicksy Darts.apk" "web-bundle.zip" \
