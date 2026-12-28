@@ -1,5 +1,5 @@
 import React from 'react';
-import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Heart, RotateCcw, Skull } from 'lucide-react';
 import { getSmartCheckout } from '../checkouts';
 import {
@@ -36,6 +36,7 @@ interface MatchViewProps {
   liveLocked?: boolean;
   liveTurnOwnerLabel?: string;
   onOverrideLiveTurn?: () => void;
+  lowPower?: boolean;
 }
 
 const LiveKeypadGate: React.FC<{
@@ -54,7 +55,7 @@ const LiveKeypadGate: React.FC<{
         {children}
       </div>
       <div className="absolute inset-0 z-30 flex items-center justify-center p-4 text-center">
-        <div className="surface-card-active rounded-2xl px-4 py-3.5 max-w-xs w-full space-y-2.5 shadow-2xl border border-white/15 backdrop-blur-xl">
+        <div className="surface-card-active bg-[#10131c] rounded-2xl px-4 py-3.5 max-w-xs w-full space-y-2.5 shadow-2xl border border-white/15">
           <div className="inline-flex items-center justify-center gap-2 text-[11px] font-bold accent-text uppercase tracking-wider">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             Remote Turn
@@ -253,6 +254,7 @@ interface GlidingTurnOverlayProps {
   turnKey: string | number;
   tone?: 'accent' | 'amber' | 'purple';
   barEdge?: 'top' | 'left';
+  lowPower?: boolean;
 }
 
 const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
@@ -260,6 +262,7 @@ const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
   turnKey,
   tone = 'accent',
   barEdge = 'top',
+  lowPower = false,
 }) => {
   const [rect, setRect] = React.useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [isZipping, setIsZipping] = React.useState(false);
@@ -294,12 +297,26 @@ const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
   React.useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measure());
+    let rafId: number | null = null;
+    const ro = new ResizeObserver(() => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    });
     ro.observe(container);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [containerRef, measure]);
 
   React.useEffect(() => {
+    if (lowPower) {
+      setIsZipping(false);
+      return;
+    }
     if (prevTurnKeyRef.current !== turnKey) {
       prevTurnKeyRef.current = turnKey;
       setIsZipping(true);
@@ -309,7 +326,7 @@ const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
         zipTimerRef.current = null;
       }, 115);
     }
-  }, [turnKey]);
+  }, [turnKey, lowPower]);
 
   React.useEffect(() => {
     return () => {
@@ -321,11 +338,16 @@ const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
 
   const bgStyle: React.CSSProperties | undefined =
     tone === 'accent'
-      ? {
-          background:
-            'radial-gradient(circle at 92% 8%, var(--accent-glow) 0%, transparent 58%), radial-gradient(circle at 6% 94%, var(--accent-glow-2, transparent) 0%, transparent 60%), rgba(24, 28, 40, 0.94)',
-          boxShadow: 'inset 0 0 0 1px var(--accent-border)',
-        }
+      ? lowPower
+        ? {
+            backgroundColor: 'rgba(24, 28, 40, 0.96)',
+            boxShadow: 'inset 0 0 0 1px var(--accent-border)',
+          }
+        : {
+            background:
+              'radial-gradient(circle at 92% 8%, var(--accent-glow) 0%, transparent 58%), radial-gradient(circle at 6% 94%, var(--accent-glow-2, transparent) 0%, transparent 60%), rgba(24, 28, 40, 0.94)',
+            boxShadow: 'inset 0 0 0 1px var(--accent-border)',
+          }
       : undefined;
 
   const fillClass =
@@ -337,10 +359,40 @@ const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
 
   const barClass =
     tone === 'amber'
-      ? 'bg-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
+      ? lowPower
+        ? 'bg-amber-400'
+        : 'bg-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
       : tone === 'purple'
-        ? 'bg-purple-400 shadow-[0_0_16px_rgba(192,132,252,0.55)]'
-        : 'bg-[var(--accent)] shadow-[0_0_16px_var(--accent-glow-strong)]';
+        ? lowPower
+          ? 'bg-purple-400'
+          : 'bg-purple-400 shadow-[0_0_16px_rgba(192,132,252,0.55)]'
+        : lowPower
+          ? 'bg-[var(--accent)]'
+          : 'bg-[var(--accent)] shadow-[0_0_16px_var(--accent-glow-strong)]';
+
+  if (lowPower) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 z-10"
+        style={{
+          transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
+          width: rect.w,
+          height: rect.h,
+        }}
+      >
+        <div style={bgStyle} className={`w-full h-full relative ${fillClass}`}>
+          <span
+            className={
+              barEdge === 'left'
+                ? `absolute inset-y-0 left-0 w-[4px] ${barClass}`
+                : `absolute inset-x-0 top-0 h-[3.5px] ${barClass}`
+            }
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <motion.div
@@ -348,10 +400,12 @@ const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
       animate={{
         x: rect.x,
         y: rect.y,
+      }}
+      transition={GLIDE_ZIP_SPRING}
+      style={{
         width: rect.w,
         height: rect.h,
       }}
-      transition={GLIDE_ZIP_SPRING}
       aria-hidden="true"
       className="pointer-events-none absolute top-0 left-0 z-10"
     >
@@ -441,6 +495,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
   liveLocked = false,
   liveTurnOwnerLabel,
   onOverrideLiveTurn,
+  lowPower = false,
 }) => {
   const [golfShowStrip, setGolfShowStrip] = React.useState(false);
   const rosterRef = React.useRef<HTMLDivElement | null>(null);
@@ -540,11 +595,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
     );
 
     return (
-      <LayoutGroup id="match_x01">
-        <div
-          key={shakeKey > 0 ? `shake_${shakeKey}` : 'x01_wrap'}
-          className={`flex-1 min-h-0 flex flex-col gap-2 ${shakeKey > 0 ? 'animate-bust-shake' : ''}`}
-        >
+      <div
+        key={!lowPower && shakeKey > 0 ? `shake_${shakeKey}` : 'x01_wrap'}
+        className={`flex-1 min-h-0 flex flex-col gap-2 ${!lowPower && shakeKey > 0 ? 'animate-bust-shake' : ''}`}
+      >
         {/* Unified Broadcast Scoreboard Card — Balanced 50/50 split */}
         <section className="flex-1 min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col">
           {/* Meta row (Camden or Legs/Sets) */}
@@ -621,6 +675,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 containerRef={rosterRef}
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
                 tone={activeBullHunt ? 'amber' : 'accent'}
+                lowPower={lowPower}
               />
               {m.players.map((p, idx) => {
                 const isTurn = idx === m.turnIndex;
@@ -715,6 +770,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
                 tone={activeBullHunt ? 'amber' : 'accent'}
                 barEdge="left"
+                lowPower={lowPower}
               />
               {m.players.map((p, idx) => {
                 const isTurn = idx === m.turnIndex;
@@ -927,6 +983,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   containerRef={rosterRef}
                   turnKey={`${m.turnIndex}_${activePlayer.id}`}
                   tone={activeBullHunt ? 'amber' : 'accent'}
+                  lowPower={lowPower}
                 />
                 {m.players.map((p, idx) => {
                   const isTurn = idx === m.turnIndex;
@@ -1104,7 +1161,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -1117,7 +1173,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const activePlayer = m.players[m.turnIndex];
 
     return (
-      <LayoutGroup id="match_cricket">
       <div className="flex-1 min-h-0 flex flex-col gap-2">
         {/* Unified Scoreboard + Marks Matrix */}
         <section className="surface-card rounded-2xl overflow-hidden flex flex-col flex-[1.08] min-h-0">
@@ -1126,6 +1181,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <GlidingTurnOverlay
               containerRef={rosterRef}
               turnKey={`${m.turnIndex}_${activePlayer.id}`}
+              lowPower={lowPower}
             />
             {m.players.map((p, idx) => {
               const isTurn = idx === m.turnIndex;
@@ -1256,7 +1312,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -1273,7 +1328,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const dartLabels = { D: 'DBL', T: 'TRP', S: 'SGL', M: 'MISS' };
 
     return (
-      <LayoutGroup id="match_golf">
       <div className="flex-1 min-h-0 flex flex-col gap-2">
         <section className="flex-1 min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col">
           <div className="shrink-0 px-3.5 py-2.5 bg-white/[0.02] border-b border-white/[0.08] space-y-1.5">
@@ -1317,6 +1371,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
               <GlidingTurnOverlay
                 containerRef={rosterRef}
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
+                lowPower={lowPower}
               />
               {m.players.map((p) => {
                 const isContender = activePool.some((ap) => ap.id === p.id);
@@ -1403,6 +1458,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 containerRef={rosterRef}
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
                 barEdge="left"
+                lowPower={lowPower}
               />
               {m.players.map((p) => {
                 const isContender = activePool.some((ap) => ap.id === p.id);
@@ -1669,7 +1725,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           )}
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -1682,10 +1737,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const isCrowdGrid = m.players.length >= 5;
 
     return (
-      <LayoutGroup id="match_killer">
       <div
-        key={shakeKey > 0 ? `kshake_${shakeKey}` : 'killer_wrap'}
-        className={`flex-1 min-h-0 flex flex-col gap-2 ${shakeKey > 0 ? 'animate-bust-shake' : ''}`}
+        key={!lowPower && shakeKey > 0 ? `kshake_${shakeKey}` : 'killer_wrap'}
+        className={`flex-1 min-h-0 flex flex-col gap-2 ${!lowPower && shakeKey > 0 ? 'animate-bust-shake' : ''}`}
       >
         <section className="flex-1 min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col">
           {m.players.length <= 2 ? (
@@ -1694,6 +1748,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 containerRef={rosterRef}
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
                 tone="purple"
+                lowPower={lowPower}
               />
               {m.players.map((p, idx) => {
                 const isTurn = idx === m.turnIndex;
@@ -1759,6 +1814,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
                 tone="purple"
                 barEdge="left"
+                lowPower={lowPower}
               />
               {m.players.map((p, idx) => {
                 const isTurn = idx === m.turnIndex;
@@ -1873,6 +1929,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   containerRef={rosterRef}
                   turnKey={`${m.turnIndex}_${activePlayer.id}`}
                   tone="purple"
+                  lowPower={lowPower}
                 />
                 {m.players.map((p, idx) => {
                   const isTurn = idx === m.turnIndex;
@@ -1969,7 +2026,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </motion.button>
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -1986,7 +2042,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const isCrowdGrid = m.players.length >= 5;
 
     return (
-      <LayoutGroup id="match_clock">
       <div className="flex-1 min-h-0 flex flex-col gap-2">
         <section className="flex-1 min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col">
           {m.players.length <= 2 ? (
@@ -1994,6 +2049,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
               <GlidingTurnOverlay
                 containerRef={rosterRef}
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
+                lowPower={lowPower}
               />
               {m.players.map((p, idx) => {
                 const isTurn = idx === m.turnIndex;
@@ -2043,6 +2099,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 containerRef={rosterRef}
                 turnKey={`${m.turnIndex}_${activePlayer.id}`}
                 barEdge="left"
+                lowPower={lowPower}
               />
               {m.players.map((p, idx) => {
                 const isTurn = idx === m.turnIndex;
@@ -2142,6 +2199,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 <GlidingTurnOverlay
                   containerRef={rosterRef}
                   turnKey={`${m.turnIndex}_${activePlayer.id}`}
+                  lowPower={lowPower}
                 />
                 {m.players.map((p, idx) => {
                   const isTurn = idx === m.turnIndex;
@@ -2264,7 +2322,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -2277,7 +2334,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const value = targetNum === 25 ? 50 : targetNum * 2;
 
     return (
-      <LayoutGroup id="match_bobs27">
       <div className="flex-1 min-h-0 flex flex-col gap-2">
         <section className="flex-1 min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col">
           <div className="shrink-0 px-3.5 py-2.5 bg-white/[0.02] border-b border-white/[0.08] space-y-1.5">
@@ -2306,6 +2362,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <GlidingTurnOverlay
               containerRef={rosterRef}
               turnKey={`${m.turnIndex}_${activePlayer.id}`}
+              lowPower={lowPower}
             />
             {m.players.map((p, idx) => {
               const isTurn = idx === m.turnIndex;
@@ -2391,7 +2448,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </button>
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -2403,7 +2459,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const scale = getAdaptiveCardScale(m.players.length);
 
     return (
-      <LayoutGroup id="match_shanghai">
       <div className="flex-1 min-h-0 flex flex-col gap-2">
         <section className="flex-[1.32] min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col">
           <div className="shrink-0 px-3.5 py-2 bg-white/[0.02] border-b border-white/[0.08] space-y-1">
@@ -2432,6 +2487,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <GlidingTurnOverlay
               containerRef={rosterRef}
               turnKey={`${m.turnIndex}_${activePlayer.id}`}
+              lowPower={lowPower}
             />
             {m.players.map((p, idx) => {
               const isTurn = idx === m.turnIndex;
@@ -2481,7 +2537,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             })}
           </div>
           <div className="flex-[1.18] min-h-[148px] max-h-[196px] p-1.5 border-t border-white/[0.08] bg-[#0a0c10]/65 flex flex-col">
-            <ScoreWormChart series={m.players} title="Live Score Worm" fill compact />
+            <ScoreWormChart series={m.players} title="Live Score Worm" fill compact lowPower={lowPower} />
           </div>
           <div className="shrink-0 px-3.5 py-1.5 border-t border-white/[0.08] bg-[#0d0f14]/85 flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-white truncate">{activePlayer.name}</span>
@@ -2544,7 +2600,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </button>
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -2561,7 +2616,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const scale = getAdaptiveCardScale(m.players.length);
 
     return (
-      <LayoutGroup id="match_bermuda">
       <div className="flex-1 min-h-0 flex flex-col gap-2">
         <section className={`${isWideGrid ? 'flex-[1.02]' : 'flex-[1.32]'} min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col`}>
           <div className="shrink-0 px-3.5 py-2 bg-white/[0.02] border-b border-white/[0.08] space-y-1">
@@ -2590,6 +2644,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <GlidingTurnOverlay
               containerRef={rosterRef}
               turnKey={`${m.turnIndex}_${activePlayer.id}`}
+              lowPower={lowPower}
             />
             {m.players.map((p, idx) => {
               const isTurn = idx === m.turnIndex;
@@ -2639,7 +2694,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             })}
           </div>
           <div className={`${isWideGrid ? 'shrink-0 h-[120px] sm:h-[134px]' : 'flex-[1.18] min-h-[148px] max-h-[196px]'} p-1.5 border-t border-white/[0.08] bg-[#0a0c10]/65 flex flex-col`}>
-            <ScoreWormChart series={m.players} title="Live Score Worm" fill compact />
+            <ScoreWormChart series={m.players} title="Live Score Worm" fill compact lowPower={lowPower} />
           </div>
           <div className="shrink-0 px-3.5 py-1.5 border-t border-white/[0.08] bg-[#0d0f14]/85 flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-white truncate">{activePlayer.name}</span>
@@ -2769,7 +2824,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </button>
         </LiveKeypadGate>
       </div>
-      </LayoutGroup>
     );
   }
 
@@ -2782,7 +2836,6 @@ export const MatchView: React.FC<MatchViewProps> = ({
   const closedCount = targets.filter((t) => m.scramClosed[t]).length;
 
   return (
-    <LayoutGroup id="match_scram">
     <div className="flex-1 min-h-0 flex flex-col gap-2">
       <section className="flex-1 min-h-0 surface-card rounded-2xl overflow-hidden flex flex-col">
         <div className="shrink-0 px-3.5 py-1.5 bg-white/[0.02] border-b border-white/[0.08] flex items-center justify-between text-[11px] font-bold">
@@ -2797,6 +2850,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
           <GlidingTurnOverlay
             containerRef={rosterRef}
             turnKey={`${m.turnIndex}_${activePlayer.id}`}
+            lowPower={lowPower}
           />
           {m.players.map((p, idx) => {
             const isTurn = idx === m.turnIndex;
@@ -2924,6 +2978,5 @@ export const MatchView: React.FC<MatchViewProps> = ({
         )}
       </LiveKeypadGate>
     </div>
-    </LayoutGroup>
   );
 };

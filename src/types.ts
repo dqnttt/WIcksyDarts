@@ -179,6 +179,7 @@ export interface AppSettings {
   showTournamentBracket?: boolean;
   compactScoring?: boolean;
   victoryMusicEnabled?: boolean;
+  lowPowerMode?: boolean;
   defaultPlayerId?: string;
 }
 

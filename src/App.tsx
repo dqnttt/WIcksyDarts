@@ -159,6 +159,7 @@ import {
   persistPlayers,
   persistSavedGames,
   persistSettings,
+  schedulePersistActiveMatch,
   vaultRead,
 } from './storage';
 import type {
@@ -191,6 +192,17 @@ function getMatchActiveTurnPlayerId(m: MatchState | null): string | null {
     return active?.id ?? null;
   }
   return m.players[m.turnIndex]?.id ?? null;
+}
+
+function cloneMatchForUpdate<T extends MatchState>(curr: T): T {
+  const { undoStack: _ignored, ...rest } = curr;
+  return JSON.parse(JSON.stringify({ ...rest, undoStack: [] })) as T;
+}
+
+function isLocalServerRelayAvailable(): boolean {
+  if (isNativeAndroidApp()) return false;
+  if (typeof window === 'undefined') return false;
+  return !['file:', 'capacitor:', 'app:', 'ionic:'].includes(window.location.protocol);
 }
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -248,7 +260,9 @@ export default function App() {
     []
   );
 
-  const [showSplash, setShowSplash] = useState<boolean>(() => !isTvStandalone);
+  const [showSplash, setShowSplash] = useState<boolean>(
+    () => !isTvStandalone && !initialRef.current?.settings.lowPowerMode
+  );
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [otaUpdating, setOtaUpdating] = useState(false);
   const [otaProgress, setOtaProgress] = useState(0);
@@ -948,9 +962,10 @@ export default function App() {
     });
   }, [activePlayers]);
 
-  // Apply theme & audio settings
+  // Apply theme, low-power mode & audio settings
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme || 'emerald');
+    document.documentElement.setAttribute('data-low-power', settings.lowPowerMode ? 'true' : 'false');
     SoundFX.enabled = Boolean(settings.soundEnabled);
     SoundFX.hapticsEnabled = settings.hapticsEnabled !== false;
     SoundFX.victoryMusicEnabled = settings.victoryMusicEnabled !== false;
@@ -971,27 +986,50 @@ export default function App() {
     }
   }, [settings, showToast]);
 
-  // Persist active match changes
+  // Debounce active match persistence during live scoring (flushes immediately on null/_finished/hide)
   useEffect(() => {
-    persistActiveMatch(match);
+    schedulePersistActiveMatch(match);
   }, [match]);
+
+  // Manage host BroadcastChannel lifecycle once per TV room (instead of recreating on every dart)
+  useEffect(() => {
+    if (isTvStandalone || tvWatchRoomCode !== null || typeof BroadcastChannel === 'undefined') {
+      tvChannelRef.current?.close();
+      tvChannelRef.current = null;
+      return;
+    }
+    try {
+      tvChannelRef.current?.close();
+      tvChannelRef.current = new BroadcastChannel(`wicksy_darts_tv_${effectiveTvRoom}`);
+    } catch {
+      // ignore unsupported BroadcastChannel
+    }
+    return () => {
+      tvChannelRef.current?.close();
+      tvChannelRef.current = null;
+    };
+  }, [isTvStandalone, tvWatchRoomCode, effectiveTvRoom]);
 
   // Broadcast live scoreboard state to same-browser tabs, Express TV relay, & in-app Firestore TV rooms
   useEffect(() => {
+    const relayAvailable = isLocalServerRelayAvailable();
+
     if (isTvStandalone) {
       let active = true;
       let es: EventSource | null = null;
       let bc: BroadcastChannel | null = null;
       const encodedRoom = encodeURIComponent(tvRoom);
 
-      fetch(`./api/tv-state?room=${encodedRoom}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (active && data && typeof data === 'object' && 'updatedAt' in data) {
-            setTvPayload(data as TvCastPayload);
-          }
-        })
-        .catch(() => {});
+      if (relayAvailable) {
+        fetch(`./api/tv-state?room=${encodedRoom}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (active && data && typeof data === 'object' && 'updatedAt' in data) {
+              setTvPayload(data as TvCastPayload);
+            }
+          })
+          .catch(() => {});
+      }
 
       try {
         if (typeof BroadcastChannel !== 'undefined') {
@@ -1007,7 +1045,7 @@ export default function App() {
       }
 
       try {
-        if (typeof EventSource !== 'undefined') {
+        if (relayAvailable && typeof EventSource !== 'undefined') {
           es = new EventSource(`./api/tv-stream?room=${encodedRoom}`);
           es.onmessage = (ev) => {
             try {
@@ -1033,15 +1071,6 @@ export default function App() {
 
     if (tvWatchRoomCode !== null) {
       return;
-    }
-
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        tvChannelRef.current?.close();
-        tvChannelRef.current = new BroadcastChannel(`wicksy_darts_tv_${effectiveTvRoom}`);
-      } catch {
-        // ignore
-      }
     }
 
     const label = match
@@ -1073,19 +1102,21 @@ export default function App() {
       // ignore
     }
 
-    if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
-    tvSyncTimerRef.current = setTimeout(() => {
-      fetch(`./api/tv-state?room=${encodeURIComponent(effectiveTvRoom)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
+    if (relayAvailable) {
+      if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
+      tvSyncTimerRef.current = setTimeout(() => {
+        fetch(`./api/tv-state?room=${encodeURIComponent(effectiveTvRoom)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
         })
-        .catch(() => {});
-    }, 140);
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
+          })
+          .catch(() => {});
+      }, 140);
+    }
 
     const shouldPublishFirestore =
       effectiveTvRoom.length >= 4 &&
@@ -2149,7 +2180,7 @@ export default function App() {
       if (!curr || curr.mode !== 'x01' || curr._finished) return;
 
       beginFeedbackCycle();
-      const next: X01MatchState = JSON.parse(JSON.stringify(curr));
+      const next: X01MatchState = cloneMatchForUpdate(curr);
       next.undoStack = pushSnapshot(curr);
 
       const p = next.players[next.turnIndex];
@@ -2655,7 +2686,7 @@ export default function App() {
       }
 
       beginFeedbackCycle();
-      const next: CricketMatchState = JSON.parse(JSON.stringify(curr));
+      const next: CricketMatchState = cloneMatchForUpdate(curr);
       next.undoStack = pushSnapshot(curr);
 
       const p = next.players[next.turnIndex];
@@ -2985,7 +3016,7 @@ export default function App() {
       const curr = matchRef.current;
       if (!curr || curr.mode !== 'golf' || curr._finished) return;
       beginFeedbackCycle();
-      const next: GolfMatchState = JSON.parse(JSON.stringify(curr));
+      const next: GolfMatchState = cloneMatchForUpdate(curr);
       next.undoStack = pushSnapshot(curr);
       if (strokes === 1) {
         emitSfx('holeInOne');
@@ -3010,7 +3041,7 @@ export default function App() {
       const curr = matchRef.current;
       if (!curr || curr.mode !== 'golf' || curr._finished) return;
       beginFeedbackCycle();
-      const next: GolfMatchState = JSON.parse(JSON.stringify(curr));
+      const next: GolfMatchState = cloneMatchForUpdate(curr);
       next.undoStack = pushSnapshot(curr);
       next.currentDarts.push(code);
       if (code === 'D') {
@@ -3050,7 +3081,7 @@ export default function App() {
       const curr = matchRef.current;
       if (!curr || curr.mode !== 'killer' || curr._finished) return;
       beginFeedbackCycle();
-      const next: KillerMatchState = JSON.parse(JSON.stringify(curr));
+      const next: KillerMatchState = cloneMatchForUpdate(curr);
       next.undoStack = pushSnapshot(curr);
 
       const p = next.players[next.turnIndex];
@@ -3294,7 +3325,7 @@ export default function App() {
       }
 
       beginFeedbackCycle();
-      const next: ExtraMatchState = JSON.parse(JSON.stringify(curr));
+      const next: ExtraMatchState = cloneMatchForUpdate(curr as ExtraMatchState);
       next.undoStack = pushSnapshot(curr);
 
       const p = next.players[next.turnIndex];
@@ -4191,6 +4222,7 @@ export default function App() {
   }, [effectiveTvRoom]);
 
   const refreshTvStatus = useCallback(() => {
+    if (!isLocalServerRelayAvailable()) return;
     fetch(`./api/tv-status?room=${encodeURIComponent(effectiveTvRoom)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -4368,7 +4400,7 @@ export default function App() {
     const displayCelebration = activeWatchDoc?.celebration ?? tvPayload.celebration ?? null;
     const displayDartEvent = activeWatchDoc?.dartEvent ?? tvPayload.dartEvent ?? null;
     return (
-      <MotionConfig reducedMotion="user">
+      <MotionConfig reducedMotion={settings.lowPowerMode ? 'always' : 'user'}>
         <TvScoreboardView
           standalone
           watchMode="standalone"
@@ -4404,28 +4436,30 @@ export default function App() {
         : 'Scoring Drill'
     : '';
 
+  const isLowPower = Boolean(settings.lowPowerMode);
+
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={isLowPower ? 'always' : 'user'}>
       <AnimatePresence>
-        {showSplash && <LaunchSplash onComplete={() => setShowSplash(false)} />}
+        {showSplash && !isLowPower && <LaunchSplash onComplete={() => setShowSplash(false)} />}
       </AnimatePresence>
       {/* Full-viewport center-screen celebration bursts (mounted outside transformed shell) */}
-      <CelebrationOverlay burst={burst} />
+      <CelebrationOverlay burst={burst} lowPower={isLowPower} />
       <div className="h-[100dvh] overflow-hidden android-backdrop text-zinc-100 flex justify-center">
         {/* Centered Android APK Phone Shell */}
         <motion.div
           initial={false}
           animate={
-            showSplash
+            showSplash && !isLowPower
               ? { opacity: 0.18, scale: 0.955, y: 16 }
               : { opacity: 1, scale: 1, y: 0 }
           }
-          transition={{ duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+          transition={isLowPower ? { duration: 0 } : { duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
           className="w-full max-w-[540px] h-[100dvh] overflow-hidden android-shell flex flex-col relative shadow-[0_0_100px_rgba(0,0,0,0.85)] md:border-x md:border-white/[0.06]"
         >
           {/* Sticky Match or Practice Bar */}
           {match ? (
-            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d]/95 backdrop-blur-xl hairline-b shrink-0">
+            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d] hairline-b shrink-0">
               <div className="px-3 sm:px-4 h-12 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-1.5 h-5 rounded-full accent-bg shrink-0" aria-hidden="true" />
@@ -4513,7 +4547,7 @@ export default function App() {
               </div>
             </header>
           ) : activePractice ? (
-            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d]/95 backdrop-blur-xl hairline-b">
+            <header className="sticky top-0 z-30 safe-top bg-[#0b0b0d] hairline-b">
               <div className="h-14 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-1.5 h-5 rounded-full accent-bg shrink-0" aria-hidden="true" />
@@ -4579,7 +4613,7 @@ export default function App() {
                 }`}
               >
                 <div
-                  className={`px-4 py-2.5 rounded-xl shadow-2xl border text-xs font-bold text-center backdrop-blur-xl ${
+                  className={`px-4 py-2.5 rounded-xl shadow-2xl border text-xs font-bold text-center ${
                     toast.isError
                       ? 'bg-rose-950/95 border-rose-500/70 text-rose-100'
                       : 'bg-[#17171c]/95 accent-border text-white'
@@ -4615,6 +4649,7 @@ export default function App() {
                     match={match}
                     shakeKey={shakeKey}
                     compact
+                    lowPower={isLowPower}
                     playerPreferredDoubles={playerPreferredDoubles}
                     liveLocked={liveTurnGate.locked}
                     liveTurnOwnerLabel={liveTurnGate.ownerLabel}
@@ -4944,7 +4979,7 @@ export default function App() {
           {/* Broadcast Bottom Navigation Dock — Always pinned at bottom of screen */}
           {!match && !activePractice && (
             <nav
-              className="shrink-0 w-full z-30 bg-[#0d0d10]/96 backdrop-blur-xl hairline-t px-1 safe-bottom grid grid-cols-5"
+              className="shrink-0 w-full z-30 bg-[#0d0d10] hairline-t px-1 safe-bottom grid grid-cols-5"
               aria-label="Primary navigation"
             >
               {NAV_ITEMS.map((item) => {

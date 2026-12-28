@@ -177,6 +177,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showTournamentBracket: true,
   compactScoring: true,
   victoryMusicEnabled: true,
+  lowPowerMode: false,
 };
 
 export function createDefaultPlayers(): PlayerProfile[] {
@@ -352,7 +353,16 @@ export function persistSettings(settings: AppSettings): void {
   }
 }
 
+let activeMatchTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingActiveMatch: MatchState | null | undefined;
+let unloadFlushBound = false;
+
 export function persistActiveMatch(match: MatchState | null): void {
+  if (activeMatchTimer) {
+    clearTimeout(activeMatchTimer);
+    activeMatchTimer = null;
+  }
+  pendingActiveMatch = undefined;
   try {
     if (match && !match._finished) {
       localStorage.setItem(STORAGE_KEYS.ACTIVE_MATCH, JSON.stringify(match));
@@ -364,6 +374,34 @@ export function persistActiveMatch(match: MatchState | null): void {
   } catch {
     // storage quota ignored
   }
+}
+
+export function flushActiveMatchPersistence(): void {
+  if (pendingActiveMatch !== undefined) {
+    const m = pendingActiveMatch;
+    pendingActiveMatch = undefined;
+    persistActiveMatch(m);
+  }
+}
+
+export function schedulePersistActiveMatch(match: MatchState | null): void {
+  if (!match || match._finished) {
+    persistActiveMatch(match);
+    return;
+  }
+  pendingActiveMatch = match;
+  if (typeof window !== 'undefined' && !unloadFlushBound) {
+    unloadFlushBound = true;
+    window.addEventListener('pagehide', flushActiveMatchPersistence);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushActiveMatchPersistence();
+    });
+  }
+  if (activeMatchTimer) clearTimeout(activeMatchTimer);
+  activeMatchTimer = setTimeout(() => {
+    activeMatchTimer = null;
+    flushActiveMatchPersistence();
+  }, 420);
 }
 
 export interface BackupExportInput {
@@ -520,6 +558,12 @@ function sanitizeImportedSettings(raw: unknown): Partial<AppSettings> | null {
   }
   if (typeof src.compactScoring === 'boolean') {
     out.compactScoring = src.compactScoring;
+  }
+  if (typeof src.victoryMusicEnabled === 'boolean') {
+    out.victoryMusicEnabled = src.victoryMusicEnabled;
+  }
+  if (typeof src.lowPowerMode === 'boolean') {
+    out.lowPowerMode = src.lowPowerMode;
   }
   if (src.soundPack === 'custom') out.soundPack = 'custom';
   else if (src.soundPack === 'synth' || src.soundPack === 'original') out.soundPack = 'synth';

@@ -20,10 +20,9 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({ onComplete }) => {
       initial={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        scale: 1.09,
-        filter: 'blur(10px)',
+        scale: 1.04,
       }}
-      transition={{ duration: 0.58, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
       onClick={onComplete}
       role="button"
       tabIndex={0}

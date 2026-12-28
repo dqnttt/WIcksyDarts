@@ -326,11 +326,6 @@
   }
 }
 
-@keyframes ambientAuraPulse {
-  0%, 100% { opacity: 0.85; transform: translate3d(0, 0, 0) scale(1); }
-  50% { opacity: 1; transform: translate3d(0, -6px, 0) scale(1.04); }
-}
-
 .android-backdrop {
   background:
     radial-gradient(ellipse 60% 38% at 30% 0%, var(--accent-glow) 0%, transparent 62%),
@@ -358,7 +353,7 @@
   background:
     radial-gradient(ellipse 60% 80% at 30% 30%, var(--accent-glow) 0%, transparent 65%),
     radial-gradient(ellipse 55% 75% at 75% 25%, var(--accent-glow-2, transparent) 0%, transparent 68%);
-  animation: ambientAuraPulse 7s ease-in-out infinite;
+  opacity: 0.92;
   z-index: 0;
 }
 
@@ -372,20 +367,6 @@
   border: 1px solid rgba(255, 255, 255, 0.075);
 }
 
-@keyframes activeTurnGlow {
-  0%, 100% {
-    box-shadow:
-      0 0 0 1px var(--accent-border),
-      0 8px 24px -10px var(--accent-glow-strong);
-  }
-  50% {
-    box-shadow:
-      0 0 0 1px var(--accent),
-      0 10px 30px -6px var(--accent-glow-strong),
-      0 0 18px -6px var(--accent-glow-2, var(--accent-glow));
-  }
-}
-
 .surface-card-active {
   background:
     radial-gradient(circle at 96% 0%, var(--accent-glow) 0%, transparent 56%),
@@ -394,15 +375,47 @@
   border: 1px solid var(--accent);
   box-shadow:
     0 0 0 1px var(--accent-border),
-    0 8px 24px -10px var(--accent-glow-strong);
-  animation: activeTurnGlow 3.2s ease-in-out infinite;
+    0 8px 20px -10px var(--accent-glow-strong);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .surface-card-active,
-  .android-shell::before {
-    animation: none;
-  }
+[data-low-power="true"] .android-backdrop {
+  background: #060607;
+}
+
+[data-low-power="true"] .android-shell {
+  background: #0b0b0d;
+  box-shadow: none !important;
+}
+
+[data-low-power="true"] .android-shell::before {
+  display: none;
+}
+
+[data-low-power="true"] .surface-card-active {
+  background: #151822;
+  box-shadow: 0 0 0 1px var(--accent-border);
+}
+
+[data-low-power="true"] .surface-key {
+  box-shadow: none;
+}
+
+[data-low-power="true"] .accent-btn {
+  box-shadow: none;
+}
+
+[data-low-power="true"] [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+[data-low-power="true"] .animate-pulse,
+[data-low-power="true"] .animate-bust-shake {
+  animation: none !important;
+}
+
+[data-low-power="true"] .keypad-btn {
+  transition: none !important;
 }
 
 .surface-key {

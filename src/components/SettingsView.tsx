@@ -194,6 +194,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onUpdateSetting('compactScoring', settings.compactScoring === false)
             }
           />
+          <SwitchRow
+            title="Low Power Mode"
+            description="Disable blurs, glow animations, particle bursts, and transitions for older or slower phones"
+            active={Boolean(settings.lowPowerMode)}
+            onToggle={() => onUpdateSetting('lowPowerMode', !settings.lowPowerMode)}
+          />
         </div>
         <p className="text-[11px] text-zinc-400 pt-2 hairline-t">
           Checkout finishing doubles are set per player in the <strong className="text-zinc-200">Players</strong> tab.

@@ -121,9 +121,11 @@ class SoundEngine {
     if (typeof window === 'undefined' || this.unlockBound) return;
     this.unlockBound = true;
     const unlock = () => {
-      this.getAudioContext();
-      if (this.enabled && this.victoryMusicEnabled && !this.victoryBuffer) {
-        void this.preloadVictorySong();
+      const ctx = this.getAudioContext();
+      if (!ctx || ctx.state === 'running') {
+        window.removeEventListener('pointerdown', unlock, true);
+        window.removeEventListener('touchstart', unlock, true);
+        window.removeEventListener('keydown', unlock, true);
       }
     };
     window.addEventListener('pointerdown', unlock, { passive: true, capture: true });
@@ -559,7 +561,6 @@ class SoundEngine {
           });
         });
       }
-      void this.preloadVictorySong();
     } catch {
       // ignore audio errors
     }

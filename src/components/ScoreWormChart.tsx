@@ -9,6 +9,7 @@ interface ScoreWormChartProps {
   roundPrefix?: string;
   compact?: boolean;
   fill?: boolean;
+  lowPower?: boolean;
 }
 
 export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
@@ -18,6 +19,7 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
   roundPrefix = 'R',
   compact = false,
   fill = false,
+  lowPower = false,
 }) => {
   const plotWrapRef = React.useRef<HTMLDivElement | null>(null);
   const [fillBox, setFillBox] = React.useState<{ w: number; h: number }>({ w: 360, h: 120 });
@@ -156,17 +158,28 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
             .join(' ');
           return (
             <g key={s.name}>
-              <motion.path
-                initial={{ pathLength: 0, opacity: 0.4 }}
-                animate={{ pathLength: 1, opacity: 1 }}
-                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                fill="none"
-                stroke={s.color}
-                strokeWidth="2.4"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                d={pathD}
-              />
+              {lowPower ? (
+                <path
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth="2.4"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  d={pathD}
+                />
+              ) : (
+                <motion.path
+                  initial={{ pathLength: 0, opacity: 0.4 }}
+                  animate={{ pathLength: 1, opacity: 1 }}
+                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth="2.4"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  d={pathD}
+                />
+              )}
               {s.history.map((v, i) => (
                 <circle
                   key={`${s.name}_${i}`}
