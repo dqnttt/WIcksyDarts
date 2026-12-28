@@ -252,6 +252,8 @@ export interface MatchHistoryItem {
   camdenYear?: number;
   camdenBull25Allowed?: boolean;
   isManualEntry?: boolean;
+  turnHistory?: TurnLogEntry[];
+  legHistory?: X01LegRecord[];
 }
 
 export interface SavedGameEntry {

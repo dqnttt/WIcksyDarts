@@ -224,7 +224,14 @@ export const ChampionshipHall: React.FC<ChampionshipHallProps> = ({
         players={players}
         onClose={() => setSelectedMatchId(null)}
         canEdit={canEditMatch}
-        onEdit={onEditMatch ? (item) => setEditingMatchId(item.id) : undefined}
+        onEdit={
+          onEditMatch
+            ? (item) => {
+                setSelectedMatchId(null);
+                setEditingMatchId(item.id);
+              }
+            : undefined
+        }
         canDelete={canDeleteMatch}
         onDelete={onDeleteMatch}
       />

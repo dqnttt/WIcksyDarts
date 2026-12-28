@@ -1529,6 +1529,77 @@ export default function App() {
                 camdenBull25Allowed: Boolean(finishedMatch.camdenBull25Allowed),
               }
             : {}),
+          ...(() => {
+            if (finishedMatch.mode === 'x01') {
+              const legs = Array.isArray(finishedMatch.legHistory)
+                ? finishedMatch.legHistory.map((leg) => ({
+                    ...leg,
+                    turns: Array.isArray(leg.turns) ? leg.turns.slice(-80) : [],
+                  }))
+                : [];
+              if (
+                Array.isArray(finishedMatch.currentLegTurns) &&
+                finishedMatch.currentLegTurns.length > 0
+              ) {
+                legs.push({
+                  legNumber: finishedMatch.currentLeg,
+                  setNumber: finishedMatch.currentSet,
+                  winnerId: winner.id,
+                  winnerName: winner.name,
+                  winnerColor: winner.color,
+                  darts: (finishedMatch.players.find((pl) => pl.id === winner.id)?.legDartsThrown) || 0,
+                  checkout: 0,
+                  checkoutLabel: '',
+                  turns: finishedMatch.currentLegTurns.slice(-80),
+                });
+              }
+              return legs.length > 0 ? { legHistory: legs.slice(-30) } : {};
+            }
+            if (
+              finishedMatch.mode === 'cricket' ||
+              finishedMatch.mode === 'killer' ||
+              finishedMatch.mode === 'clock' ||
+              finishedMatch.mode === 'shanghai' ||
+              finishedMatch.mode === 'bobs27' ||
+              finishedMatch.mode === 'bermuda' ||
+              finishedMatch.mode === 'scram'
+            ) {
+              const turns = Array.isArray(finishedMatch.turnHistory)
+                ? [...finishedMatch.turnHistory]
+                : [];
+              const activeP = finishedMatch.players[finishedMatch.turnIndex];
+              if (activeP && Array.isArray(finishedMatch.currentDarts) && finishedMatch.currentDarts.length > 0) {
+                const isExtra =
+                  finishedMatch.mode !== 'cricket' && finishedMatch.mode !== 'killer';
+                const total =
+                  finishedMatch.mode === 'killer'
+                    ? (activeP as KillerMatchState['players'][number]).lives
+                    : (finishedMatch as CricketMatchState | ExtraMatchState).turnPoints || 0;
+                const note =
+                  finishedMatch.mode === 'killer'
+                    ? (activeP as KillerMatchState['players'][number]).lives <= 0
+                      ? 'Eliminated'
+                      : (activeP as KillerMatchState['players'][number]).isKiller
+                        ? 'Killer'
+                        : 'Need Dbl'
+                    : isExtra
+                      ? finishedMatch.mode === 'clock'
+                        ? `Step ${(activeP as ExtraMatchState['players'][number]).clockStep <= 20 ? (activeP as ExtraMatchState['players'][number]).clockStep : 'BULL'}`
+                        : `Rd ${(finishedMatch as ExtraMatchState).round}`
+                      : undefined;
+                turns.push({
+                  playerId: activeP.id,
+                  playerName: activeP.name,
+                  playerColor: activeP.color,
+                  darts: [...finishedMatch.currentDarts],
+                  total,
+                  ...(note ? { note } : {}),
+                });
+              }
+              return turns.length > 0 ? { turnHistory: turns.slice(-160) } : {};
+            }
+            return {};
+          })(),
         };
 
         const nextHistory = [entry, ...historyRef.current].slice(0, 300);
@@ -2817,6 +2888,7 @@ export default function App() {
             pointsScored: mp.points,
             dartsThrown: mp.darts,
             targetsClosed: next.targets.filter((t) => mp.marks[t] >= 3).length,
+            marks: { ...mp.marks },
           };
         });
 
@@ -2857,7 +2929,7 @@ export default function App() {
             darts: [...next.currentDarts],
             total: turnPts,
           },
-        ].slice(-40);
+        ].slice(-120);
         if (p.teamMembers && p.teamMembers.length > 1) {
           p.activeMemberIdx = ((p.activeMemberIdx ?? 0) + 1) % p.teamMembers.length;
         }
@@ -3240,7 +3312,7 @@ export default function App() {
             total: p.lives,
             note: p.lives <= 0 ? 'Eliminated' : p.isKiller ? 'Killer' : 'Need Dbl',
           },
-        ].slice(-40);
+        ].slice(-120);
         if (next.currentDarts.length === 3 && next.currentDarts.every((d) => d === 'MISS')) {
           emitCalloutVoice('No score!', 'normal', 'no_score');
         }
@@ -3604,7 +3676,7 @@ export default function App() {
             total: extraTurnPoints,
             note: next.mode === 'clock' ? `Step ${p.clockStep <= 20 ? p.clockStep : 'BULL'}` : `Rd ${next.round}`,
           },
-        ].slice(-40);
+        ].slice(-120);
         next.currentDarts = [];
         next.turnMults = [];
         next.turnPoints = 0;

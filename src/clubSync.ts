@@ -251,6 +251,41 @@ function buildClubMatchEditableFields(item: MatchHistoryItem): Record<string, un
     fields.scoreWormSeries = sanitizeForFirestore(item.scoreWormSeries.slice(0, 16));
   }
 
+  const cleanTurnEntry = (t: any) => {
+    const out: Record<string, unknown> = {
+      playerId: clampString(t?.playerId, 'unknown', 1, 80),
+      playerName: clampString(t?.playerName, 'Player', 1, 60),
+      playerColor: clampString(t?.playerColor, '#10b981', 4, 20),
+      darts: (Array.isArray(t?.darts) ? t.darts : [])
+        .slice(0, 3)
+        .map((d: unknown) => clampString(d, 'MISS', 1, 16)),
+      total: typeof t?.total === 'number' && Number.isFinite(t.total) ? t.total : 0,
+    };
+    if (typeof t?.remaining === 'number' && Number.isFinite(t.remaining)) out.remaining = t.remaining;
+    if (typeof t?.isBust === 'boolean') out.isBust = t.isBust;
+    if (typeof t?.isCheckout === 'boolean') out.isCheckout = t.isCheckout;
+    if (typeof t?.note === 'string' && t.note.trim()) out.note = t.note.trim().slice(0, 40);
+    return out;
+  };
+
+  if (Array.isArray(item.turnHistory) && item.turnHistory.length > 0) {
+    fields.turnHistory = item.turnHistory.slice(-160).map(cleanTurnEntry);
+  }
+
+  if (Array.isArray(item.legHistory) && item.legHistory.length > 0) {
+    fields.legHistory = item.legHistory.slice(-30).map((leg: any) => ({
+      legNumber: typeof leg?.legNumber === 'number' && Number.isFinite(leg.legNumber) ? leg.legNumber : 1,
+      setNumber: typeof leg?.setNumber === 'number' && Number.isFinite(leg.setNumber) ? leg.setNumber : 1,
+      winnerId: clampString(leg?.winnerId, 'unknown', 1, 80),
+      winnerName: clampString(leg?.winnerName, 'Player', 1, 60),
+      winnerColor: clampString(leg?.winnerColor, '#10b981', 4, 20),
+      darts: typeof leg?.darts === 'number' && Number.isFinite(leg.darts) ? leg.darts : 0,
+      checkout: typeof leg?.checkout === 'number' && Number.isFinite(leg.checkout) ? leg.checkout : 0,
+      checkoutLabel: clampString(leg?.checkoutLabel, '', 0, 24),
+      turns: (Array.isArray(leg?.turns) ? leg.turns : []).slice(-80).map(cleanTurnEntry),
+    }));
+  }
+
   return fields;
 }
 

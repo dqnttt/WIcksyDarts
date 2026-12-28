@@ -478,6 +478,36 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
       <div className="space-y-4">
         <p className="text-xs text-zinc-300">{match.summary}</p>
 
+        {((onEdit && (!canEdit || canEdit(match))) ||
+          (onDelete && (!canDelete || canDelete(match)))) && (
+          <div className="flex gap-2">
+            {onEdit && (!canEdit || canEdit(match)) && (
+              <button
+                type="button"
+                onClick={() => onEdit(match)}
+                className="flex-1 py-2.5 px-3.5 rounded-xl accent-soft border text-white font-bold text-xs min-h-[40px] inline-flex items-center justify-center gap-1.5"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit Match
+              </button>
+            )}
+            {onDelete && (!canDelete || canDelete(match)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = match;
+                  onClose();
+                  onDelete(target);
+                }}
+                className="flex-1 py-2.5 px-3.5 rounded-xl bg-rose-950/50 border border-rose-800/50 text-rose-300 font-bold text-xs min-h-[40px] inline-flex items-center justify-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Match
+              </button>
+            )}
+          </div>
+        )}
+
         {match.scoreboard.length > 0 && (
           <div className="divide-y divide-white/[0.07] border-y border-white/[0.07]">
             {match.scoreboard.map((row, idx) => (
@@ -666,30 +696,6 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
         </div>
 
         <div className="flex gap-2">
-          {onDelete && (!canDelete || canDelete(match)) && (
-            <button
-              type="button"
-              onClick={() => {
-                const target = match;
-                onClose();
-                onDelete(target);
-              }}
-              className="px-3.5 py-3 rounded-xl bg-rose-950/50 border border-rose-800/50 text-rose-300 font-bold text-sm min-h-[46px] inline-flex items-center justify-center gap-1.5"
-            >
-              <Trash2 className="w-4 h-4" />
-              Delete
-            </button>
-          )}
-          {onEdit && (!canEdit || canEdit(match)) && (
-            <button
-              type="button"
-              onClick={() => onEdit(match)}
-              className="px-3.5 py-3 rounded-xl accent-soft border text-white font-bold text-sm min-h-[46px] inline-flex items-center justify-center gap-1.5"
-            >
-              <Pencil className="w-4 h-4" />
-              Edit
-            </button>
-          )}
           <button
             type="button"
             onClick={onClose}

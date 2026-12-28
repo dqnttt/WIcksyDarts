@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Crown, ChevronRight, Flame, Plus, Target, Timer, Trash2, TrendingUp, Trophy } from 'lucide-react';
+import { Crown, ChevronRight, Flame, Pencil, Plus, Target, Timer, Trash2, TrendingUp, Trophy } from 'lucide-react';
 import { isCamdenClassicMatch } from '../camden';
 import {
   buildPracticeHeatmap,
@@ -12,6 +12,7 @@ import type { MatchHistoryItem, PlayerProfile } from '../types';
 import { DartboardHeatmap } from './DartboardHeatmap';
 import { EditMatchModal } from './EditMatchModal';
 import { MatchDetailModal } from './MatchDetailModal';
+import { Modal } from './Modal';
 import { PracticeDetailModal } from './PracticeDetailModal';
 
 interface HistoryViewProps {
@@ -35,61 +36,95 @@ interface HistoryViewProps {
 const HistoryMatchRow = memo<{
   item: MatchHistoryItem;
   idx: number;
+  showEdit: boolean;
+  showDelete: boolean;
   onSelect: (id: string) => void;
-}>(({ item, idx, onSelect }) => (
-  <motion.button
-    type="button"
+  onEdit: (id: string) => void;
+  onDelete: (id: string) => void;
+}>(({ item, idx, showEdit, showDelete, onSelect, onEdit, onDelete }) => (
+  <motion.div
     initial={{ opacity: 0, y: 6 }}
     animate={{ opacity: 1, y: 0 }}
     transition={{ delay: Math.min(0.24, idx * 0.025) }}
-    whileTap={{ scale: 0.99 }}
-    onClick={() => onSelect(item.id)}
-    className="w-full text-left p-4 space-y-2 hover:bg-white/[0.02] transition-colors"
+    className="w-full p-4 space-y-2.5 hover:bg-white/[0.02] transition-colors"
   >
-    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-      <span className="font-bold accent-text">{item.title}</span>
-      <span className="font-mono-stat shrink-0">{item.date}</span>
-    </div>
+    <button
+      type="button"
+      onClick={() => onSelect(item.id)}
+      className="w-full text-left space-y-2 active:opacity-80 transition-opacity"
+    >
+      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+        <span className="font-bold accent-text truncate">{item.title}</span>
+        <span className="font-mono-stat shrink-0">{item.date}</span>
+      </div>
 
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex items-center gap-2 min-w-0">
-        <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
-        <span className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
-          {item.winnerName}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+          <span className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
+            {item.winnerName}
+          </span>
+        </div>
+        <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-zinc-400 shrink-0">
+          Stats
+          <ChevronRight className="w-4 h-4" />
         </span>
       </div>
-      <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-zinc-400 shrink-0">
-        Stats
-        <ChevronRight className="w-4 h-4" />
-      </span>
-    </div>
 
-    {item.scoreboard.length > 0 && (
-      <div className="pt-2 hairline-t space-y-1">
-        {item.scoreboard.map((row) => (
-          <div
-            key={`${item.id}_${row.playerId}`}
-            className="flex items-center justify-between text-xs gap-2"
+      {item.scoreboard.length > 0 && (
+        <div className="pt-2 hairline-t space-y-1">
+          {item.scoreboard.map((row) => (
+            <div
+              key={`${item.id}_${row.playerId}`}
+              className="flex items-center justify-between text-xs gap-2"
+            >
+              <span
+                className={`truncate ${
+                  row.playerId === item.winnerId ? 'font-bold text-white' : 'text-zinc-400'
+                }`}
+              >
+                {row.name}
+              </span>
+              <span
+                className={`font-mono-stat font-semibold shrink-0 ${
+                  row.playerId === item.winnerId ? 'accent-text' : 'text-zinc-300'
+                }`}
+              >
+                {row.scoreText}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </button>
+
+    {(showEdit || showDelete) && (
+      <div className="pt-2 hairline-t flex items-center gap-2">
+        {showEdit && (
+          <button
+            type="button"
+            onClick={() => onEdit(item.id)}
+            aria-label={`Edit ${item.title}`}
+            className="flex-1 py-2 px-3 rounded-xl surface-inset border border-white/[0.1] text-zinc-200 hover:text-white font-bold text-xs min-h-[36px] inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
           >
-            <span
-              className={`truncate ${
-                row.playerId === item.winnerId ? 'font-bold text-white' : 'text-zinc-400'
-              }`}
-            >
-              {row.name}
-            </span>
-            <span
-              className={`font-mono-stat font-semibold shrink-0 ${
-                row.playerId === item.winnerId ? 'accent-text' : 'text-zinc-300'
-              }`}
-            >
-              {row.scoreText}
-            </span>
-          </div>
-        ))}
+            <Pencil className="w-3.5 h-3.5 accent-text" />
+            Edit
+          </button>
+        )}
+        {showDelete && (
+          <button
+            type="button"
+            onClick={() => onDelete(item.id)}
+            aria-label={`Delete ${item.title}`}
+            className="flex-1 py-2 px-3 rounded-xl bg-rose-950/45 border border-rose-800/50 text-rose-300 hover:text-rose-200 font-bold text-xs min-h-[36px] inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete
+          </button>
+        )}
       </div>
     )}
-  </motion.button>
+  </motion.div>
 ));
 
 const HistoryPracticeRow = memo<{
@@ -203,6 +238,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [filter, setFilter] = useState<string>('all');
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
+  const [confirmDeleteMatchId, setConfirmDeleteMatchId] = useState<string | null>(null);
 
   const [practiceKind, setPracticeKind] = useState<PracticeKind | 'all'>('all');
   const [practicePlayerId, setPracticePlayerId] = useState<string | 'all'>('all');
@@ -214,12 +250,23 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const editingMatch = editingMatchId
     ? history.find((m) => m.id === editingMatchId) ?? null
     : null;
+  const pendingDeleteMatch = confirmDeleteMatchId
+    ? history.find((m) => m.id === confirmDeleteMatchId) ?? null
+    : null;
 
   const selectedPractice = selectedPracticeId
     ? practiceSessions.find((s) => s.id === selectedPracticeId) ?? null
     : null;
 
   const handleSelectMatch = useCallback((id: string) => setSelectedMatchId(id), []);
+  const handleEditMatchById = useCallback((id: string) => {
+    setSelectedMatchId(null);
+    setEditingMatchId(id);
+  }, []);
+  const handleRequestDeleteMatchById = useCallback((id: string) => {
+    setSelectedMatchId(null);
+    setConfirmDeleteMatchId(id);
+  }, []);
   const handleSelectPractice = useCallback((id: string) => setSelectedPracticeId(id), []);
 
   const playerColorById = useMemo(() => {
@@ -472,7 +519,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     key={item.id}
                     item={item}
                     idx={idx}
+                    showEdit={Boolean(onEditMatch && (!canEditMatch || canEditMatch(item)))}
+                    showDelete={Boolean(onDeleteMatch && (!canDeleteMatch || canDeleteMatch(item)))}
                     onSelect={handleSelectMatch}
+                    onEdit={handleEditMatchById}
+                    onDelete={handleRequestDeleteMatchById}
                   />
                 ))}
               </div>
@@ -690,9 +741,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         players={players}
         onClose={() => setSelectedMatchId(null)}
         canEdit={canEditMatch}
-        onEdit={onEditMatch ? (item) => setEditingMatchId(item.id) : undefined}
+        onEdit={onEditMatch ? (item) => handleEditMatchById(item.id) : undefined}
         canDelete={canDeleteMatch}
-        onDelete={onDeleteMatch}
+        onDelete={onDeleteMatch ? (item) => handleRequestDeleteMatchById(item.id) : undefined}
       />
       {onEditMatch && (
         <EditMatchModal
@@ -702,6 +753,47 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           onSave={onEditMatch}
         />
       )}
+      <Modal
+        open={Boolean(pendingDeleteMatch)}
+        onClose={() => setConfirmDeleteMatchId(null)}
+        title="Delete Match?"
+        subtitle={
+          pendingDeleteMatch
+            ? `${pendingDeleteMatch.title} · ${pendingDeleteMatch.date}`
+            : undefined
+        }
+      >
+        {pendingDeleteMatch && (
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-300">
+              Remove <span className="font-bold text-white">{pendingDeleteMatch.winnerName}</span>&apos;s{' '}
+              <span className="font-bold text-white">{pendingDeleteMatch.title}</span> match from{' '}
+              {isClubMode ? 'club history' : 'match history'}? This can&apos;t be undone.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteMatchId(null)}
+                className="flex-1 py-3 rounded-xl surface-key text-white font-bold text-sm min-h-[46px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingDeleteMatch;
+                  setConfirmDeleteMatchId(null);
+                  onDeleteMatch?.(target);
+                }}
+                className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[46px] inline-flex items-center justify-center gap-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+                Delete
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
       <PracticeDetailModal
         session={selectedPractice}
         players={players}

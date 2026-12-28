@@ -190,6 +190,12 @@
         "scoreWormSeries": {
           "type": "array"
         },
+        "turnHistory": {
+          "type": "array"
+        },
+        "legHistory": {
+          "type": "array"
+        },
         "summary": {
           "type": "string",
           "maxLength": 200

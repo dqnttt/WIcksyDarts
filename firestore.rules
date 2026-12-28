@@ -91,6 +91,7 @@ service cloud.firestore {
           'id', 'timestamp', 'mode', 'variant', 'subMode', 'title',
           'winnerId', 'winnerName', 'participantIds', 'scoreboard',
           'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
+          'turnHistory', 'legHistory',
           'summary', 'date', 'hasCpu', 'recordedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_-]+$') &&
@@ -106,6 +107,8 @@ service cloud.firestore {
         data.perPlayerStats is map && data.perPlayerStats.keys().size() <= 16 &&
         (!('playerHeatmaps' in data) || (data.playerHeatmaps is map && data.playerHeatmaps.keys().size() <= 16)) &&
         (!('scoreWormSeries' in data) || (data.scoreWormSeries is list && data.scoreWormSeries.size() <= 16)) &&
+        (!('turnHistory' in data) || (data.turnHistory is list && data.turnHistory.size() <= 160 && (data.turnHistory.size() == 0 || data.turnHistory[0] is map))) &&
+        (!('legHistory' in data) || (data.legHistory is list && data.legHistory.size() <= 30 && (data.legHistory.size() == 0 || data.legHistory[0] is map))) &&
         data.summary is string && data.summary.size() <= 200 &&
         data.date is string && data.date.size() >= 1 && data.date.size() <= 60 &&
         (!('hasCpu' in data) || data.hasCpu is bool) &&
@@ -304,6 +307,7 @@ service cloud.firestore {
             'timestamp', 'variant', 'subMode', 'title',
             'winnerId', 'winnerName', 'participantIds', 'scoreboard',
             'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
+            'turnHistory', 'legHistory',
             'summary', 'date', 'hasCpu', 'updatedAt'
           ]) &&
           clubExists(clubId);
