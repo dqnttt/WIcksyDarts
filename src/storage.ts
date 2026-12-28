@@ -176,6 +176,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   killerSingleKillerOnly: true,
   showTournamentBracket: true,
   compactScoring: true,
+  victoryMusicEnabled: true,
 };
 
 export function createDefaultPlayers(): PlayerProfile[] {

@@ -154,8 +154,17 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
   useEffect(() => {
     return () => {
       if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+      if (isRemotePlayback) {
+        SoundFX.stopVictorySong();
+      }
     };
-  }, []);
+  }, [isRemotePlayback]);
+
+  useEffect(() => {
+    if (isRemotePlayback && match && !match._finished) {
+      SoundFX.stopVictorySong();
+    }
+  }, [isRemotePlayback, match]);
 
   // Trigger CelebrationOverlay popup when fresh celebration arrives on TV
   useEffect(() => {
@@ -186,7 +195,12 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
     }
 
     if (dartEvent.sfx === 'max180') SoundFX.max180();
-    else if (dartEvent.sfx === 'win') SoundFX.win();
+    else if (dartEvent.sfx === 'win') {
+      SoundFX.win();
+      if (dartEvent.voiceClipKey === 'match_won') {
+        SoundFX.playVictorySong();
+      }
+    }
     else if (dartEvent.sfx === 'bust') SoundFX.bust();
     else if (dartEvent.sfx === 'holeInOne') SoundFX.holeInOne();
     else if (dartEvent.sfx === 'birdie') SoundFX.birdie();
@@ -236,6 +250,7 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
       SoundFX.tap();
     } else {
       VoiceCaller.clear();
+      SoundFX.stopVictorySong();
     }
   };
 

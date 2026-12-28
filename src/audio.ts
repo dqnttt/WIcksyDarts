@@ -88,12 +88,30 @@ export function normalizeAnnouncerVoice(voiceName?: string): 'ryan' | 'thomas' |
   return 'ryan';
 }
 
+function buildVictorySongUrl(): string {
+  const rel = 'assets/aistudio/darts_winning_song_c20185f1.mp3';
+  try {
+    if (typeof document !== 'undefined' && document.baseURI) {
+      return new URL(rel, document.baseURI).toString();
+    }
+  } catch {
+    // ignore URL resolution edge cases
+  }
+  return `./${rel}`;
+}
+
 class SoundEngine {
   enabled = true;
   hapticsEnabled = true;
+  victoryMusicEnabled = true;
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private unlockBound = false;
+  private victoryAudio: HTMLAudioElement | null = null;
+  private victorySource: AudioBufferSourceNode | null = null;
+  private victoryBuffer: AudioBuffer | null = null;
+  private victoryLoadPromise: Promise<AudioBuffer | null> | null = null;
+  private victoryPlayToken = 0;
 
   constructor() {
     this.bindGestureUnlock();
@@ -104,6 +122,9 @@ class SoundEngine {
     this.unlockBound = true;
     const unlock = () => {
       this.getAudioContext();
+      if (this.enabled && this.victoryMusicEnabled && !this.victoryBuffer) {
+        void this.preloadVictorySong();
+      }
     };
     window.addEventListener('pointerdown', unlock, { passive: true, capture: true });
     window.addEventListener('touchstart', unlock, { passive: true, capture: true });
@@ -414,6 +435,134 @@ class SoundEngine {
     notes.forEach((n, idx) => {
       setTimeout(() => this.playTone(n, 'triangle', 0.24, 0.14), idx * 92);
     });
+  }
+
+  preloadVictorySong(): Promise<AudioBuffer | null> {
+    if (typeof window === 'undefined') return Promise.resolve(null);
+    if (this.victoryBuffer) return Promise.resolve(this.victoryBuffer);
+    if (this.victoryLoadPromise) return this.victoryLoadPromise;
+
+    this.victoryLoadPromise = (async () => {
+      try {
+        const url = buildVictorySongUrl();
+        let arr: ArrayBuffer | null = null;
+        if (!isOfflineOrFileProtocol() && typeof fetch === 'function') {
+          try {
+            const res = await fetch(url);
+            if (res.ok) arr = await res.arrayBuffer();
+          } catch {
+            // fallback to XHR below
+          }
+        }
+        if (!arr) {
+          arr = await loadArrayBufferViaXhr(url);
+        }
+        if (!arr || arr.byteLength < 256) return null;
+        const ctx = this.getAudioContext();
+        if (!ctx) return null;
+        const decoded = await ctx.decodeAudioData(arr.slice(0));
+        this.victoryBuffer = decoded;
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.victoryLoadPromise = null;
+      }
+    })();
+
+    return this.victoryLoadPromise;
+  }
+
+  stopVictorySong(): void {
+    this.victoryPlayToken += 1;
+    if (this.victorySource) {
+      try {
+        this.victorySource.onended = null;
+        this.victorySource.stop(0);
+        this.victorySource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.victorySource = null;
+    }
+    if (this.victoryAudio) {
+      try {
+        this.victoryAudio.pause();
+        this.victoryAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.victoryAudio = null;
+    }
+  }
+
+  playVictorySong(): void {
+    if (!this.enabled || !this.victoryMusicEnabled || typeof window === 'undefined') return;
+    this.stopVictorySong();
+    const token = this.victoryPlayToken;
+    const url = buildVictorySongUrl();
+
+    try {
+      const ctx = this.ensureContext();
+      if (ctx && this.victoryBuffer) {
+        const startBuf = () => {
+          if (token !== this.victoryPlayToken || !this.enabled || !this.victoryMusicEnabled) return;
+          const src = ctx.createBufferSource();
+          src.buffer = this.victoryBuffer;
+          src.connect(ctx.destination);
+          this.victorySource = src;
+          src.onended = () => {
+            if (this.victorySource === src) this.victorySource = null;
+          };
+          src.start(0);
+        };
+        if (ctx.state === 'suspended') {
+          void ctx.resume().then(startBuf).catch(() => {});
+        } else {
+          startBuf();
+        }
+        return;
+      }
+    } catch {
+      // fall through to HTMLAudioElement
+    }
+
+    try {
+      const audio = new Audio(url);
+      this.victoryAudio = audio;
+      audio.volume = 1.0;
+      audio.onended = () => {
+        if (this.victoryAudio === audio) this.victoryAudio = null;
+      };
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          if (this.victoryAudio === audio) this.victoryAudio = null;
+          void this.preloadVictorySong().then((buf) => {
+            if (!buf || token !== this.victoryPlayToken || !this.enabled || !this.victoryMusicEnabled) {
+              return;
+            }
+            try {
+              const ctx = this.ensureContext();
+              if (!ctx) return;
+              const src = ctx.createBufferSource();
+              src.buffer = buf;
+              src.connect(ctx.destination);
+              this.victorySource = src;
+              src.onended = () => {
+                if (this.victorySource === src) this.victorySource = null;
+              };
+              src.start(0);
+            } catch {
+              // ignore
+            }
+          });
+        });
+      }
+      void this.preloadVictorySong();
+    } catch {
+      // ignore audio errors
+    }
   }
 }
 

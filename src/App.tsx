@@ -953,6 +953,7 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', settings.theme || 'emerald');
     SoundFX.enabled = Boolean(settings.soundEnabled);
     SoundFX.hapticsEnabled = settings.hapticsEnabled !== false;
+    SoundFX.victoryMusicEnabled = settings.victoryMusicEnabled !== false;
     VoiceCaller.enabled = Boolean(settings.voiceEnabled);
     VoiceCaller.voiceName = normalizeAnnouncerVoice(settings.voiceName);
     VoiceCaller.rate = typeof settings.voiceRate === 'number' ? settings.voiceRate : 1.0;
@@ -964,6 +965,9 @@ export default function App() {
     VoiceCaller.onError = (message: string) => showToast(message, true);
     if (!settings.soundEnabled || !settings.voiceEnabled) {
       VoiceCaller.clear();
+    }
+    if (!settings.soundEnabled || settings.victoryMusicEnabled === false) {
+      SoundFX.stopVictorySong();
     }
   }, [settings, showToast]);
 
@@ -1232,6 +1236,7 @@ export default function App() {
       showToast('Sound effects on');
     } else {
       VoiceCaller.clear();
+      SoundFX.stopVictorySong();
       showToast('Sound effects muted');
     }
   }, [updateSettings, showToast]);
@@ -1249,6 +1254,7 @@ export default function App() {
     ) => {
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
       SoundFX.win();
+      SoundFX.playVictorySong();
       VoiceCaller.announceMatchWon(winner.name);
 
       const pendingWinEv = consumeFeedbackAsEvent('win');
@@ -1635,7 +1641,12 @@ export default function App() {
 
             if (!hostWillRunFinishSave) {
               if (ev.sfx === 'max180') SoundFX.max180();
-              else if (ev.sfx === 'win') SoundFX.win();
+              else if (ev.sfx === 'win') {
+                SoundFX.win();
+                if (ev.kind === 'win' || ev.voiceClipKey === 'match_won') {
+                  SoundFX.playVictorySong();
+                }
+              }
               else if (ev.sfx === 'bust') SoundFX.bust();
               else if (ev.sfx === 'holeInOne') SoundFX.holeInOne();
               else if (ev.sfx === 'birdie') SoundFX.birdie();
@@ -1919,6 +1930,7 @@ export default function App() {
     (overridePlayerIds?: string[], overrideSetupPatch?: Partial<MatchSetup>) => {
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
       VoiceCaller.clear();
+      SoundFX.stopVictorySong();
       const effectiveSetup = overrideSetupPatch ? { ...setup, ...overrideSetupPatch } : setup;
       const created = createMatchState(effectiveSetup, playersRef.current, overridePlayerIds);
       if ('error' in created) {
@@ -1967,6 +1979,7 @@ export default function App() {
     (overridePlayerIds?: string[]) => {
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
       VoiceCaller.clear();
+      SoundFX.stopVictorySong();
       const created = createMatchState(setup, playersRef.current, overridePlayerIds);
       if ('error' in created) {
         showToast(created.error, true);
@@ -2058,6 +2071,7 @@ export default function App() {
 
     SoundFX.tap();
     VoiceCaller.clear();
+    SoundFX.stopVictorySong();
 
     const rollback = lastFinishRollbackRef.current;
     lastFinishRollbackRef.current = null;
@@ -5170,6 +5184,7 @@ export default function App() {
       <Modal
         open={Boolean(victory)}
         onClose={() => {
+          SoundFX.stopVictorySong();
           lastFinishRollbackRef.current = null;
           setVictory(null);
           setMatch(null);
@@ -5359,6 +5374,7 @@ export default function App() {
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   onClick={() => {
+                    SoundFX.stopVictorySong();
                     lastFinishRollbackRef.current = null;
                     setVictory(null);
                     setLiveRoomCode('');

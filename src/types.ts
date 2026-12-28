@@ -178,6 +178,7 @@ export interface AppSettings {
   killerSingleKillerOnly: boolean;
   showTournamentBracket?: boolean;
   compactScoring?: boolean;
+  victoryMusicEnabled?: boolean;
   defaultPlayerId?: string;
 }
 

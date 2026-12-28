@@ -228,6 +228,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             active={settings.voiceEnabled}
             onToggle={() => onUpdateSetting('voiceEnabled', !settings.voiceEnabled)}
           />
+          <SwitchRow
+            title="Victory Song"
+            description="Play the celebration song whenever someone wins a match"
+            active={settings.victoryMusicEnabled !== false}
+            onToggle={() => {
+              const next = settings.victoryMusicEnabled === false;
+              onUpdateSetting('victoryMusicEnabled', next);
+              SoundFX.victoryMusicEnabled = next;
+              if (!next) {
+                SoundFX.stopVictorySong();
+              }
+            }}
+          />
         </div>
 
         {/* Voice Controls */}
