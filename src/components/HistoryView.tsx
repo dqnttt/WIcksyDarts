@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Crown, ChevronRight, Flame, Plus, Target, Timer, Trash2, TrendingUp, Trophy } from 'lucide-react';
 import { isCamdenClassicMatch } from '../camden';
@@ -10,6 +10,7 @@ import {
 } from '../practice';
 import type { MatchHistoryItem, PlayerProfile } from '../types';
 import { DartboardHeatmap } from './DartboardHeatmap';
+import { EditMatchModal } from './EditMatchModal';
 import { MatchDetailModal } from './MatchDetailModal';
 import { PracticeDetailModal } from './PracticeDetailModal';
 
@@ -22,12 +23,143 @@ interface HistoryViewProps {
   onReassignPracticeSession?: (sessionId: string, newPlayer: PlayerProfile) => void;
   onClearPracticeHistory?: () => void;
   isClubMode?: boolean;
+  canEditMatch?: (item: MatchHistoryItem) => boolean;
+  onEditMatch?: (original: MatchHistoryItem, updated: MatchHistoryItem) => void;
   canDeleteMatch?: (item: MatchHistoryItem) => boolean;
   onDeleteMatch?: (item: MatchHistoryItem) => void;
   onClearHistory: () => void;
   onOpenChampionshipHall?: () => void;
   onOpenLogPastCamden?: () => void;
 }
+
+const HistoryMatchRow = memo<{
+  item: MatchHistoryItem;
+  idx: number;
+  onSelect: (id: string) => void;
+}>(({ item, idx, onSelect }) => (
+  <motion.button
+    type="button"
+    initial={{ opacity: 0, y: 6 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ delay: Math.min(0.24, idx * 0.025) }}
+    whileTap={{ scale: 0.99 }}
+    onClick={() => onSelect(item.id)}
+    className="w-full text-left p-4 space-y-2 hover:bg-white/[0.02] transition-colors"
+  >
+    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+      <span className="font-bold accent-text">{item.title}</span>
+      <span className="font-mono-stat shrink-0">{item.date}</span>
+    </div>
+
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2 min-w-0">
+        <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+        <span className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
+          {item.winnerName}
+        </span>
+      </div>
+      <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-zinc-400 shrink-0">
+        Stats
+        <ChevronRight className="w-4 h-4" />
+      </span>
+    </div>
+
+    {item.scoreboard.length > 0 && (
+      <div className="pt-2 hairline-t space-y-1">
+        {item.scoreboard.map((row) => (
+          <div
+            key={`${item.id}_${row.playerId}`}
+            className="flex items-center justify-between text-xs gap-2"
+          >
+            <span
+              className={`truncate ${
+                row.playerId === item.winnerId ? 'font-bold text-white' : 'text-zinc-400'
+              }`}
+            >
+              {row.name}
+            </span>
+            <span
+              className={`font-mono-stat font-semibold shrink-0 ${
+                row.playerId === item.winnerId ? 'accent-text' : 'text-zinc-300'
+              }`}
+            >
+              {row.scoreText}
+            </span>
+          </div>
+        ))}
+      </div>
+    )}
+  </motion.button>
+));
+
+const HistoryPracticeRow = memo<{
+  rec: PracticeSessionRecord;
+  idx: number;
+  color: string;
+  onSelect: (id: string) => void;
+}>(({ rec, idx, color, onSelect }) => {
+  const KindIcon =
+    rec.kind === 'checkout' ? Target : rec.kind === 'doubles_clock' ? Timer : TrendingUp;
+  const kindLabel =
+    rec.kind === 'checkout'
+      ? 'Checkouts'
+      : rec.kind === 'doubles_clock'
+        ? 'Doubles Clock'
+        : 'Scoring';
+  const pal = getPlayerColorPalette(color);
+
+  return (
+    <motion.button
+      type="button"
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: Math.min(0.24, idx * 0.025) }}
+      whileTap={{ scale: 0.99 }}
+      onClick={() => onSelect(rec.id)}
+      style={pal.cardStyle}
+      className="w-full text-left p-4 rounded-2xl border space-y-2 transition-transform"
+    >
+      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+        <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: pal.text }}>
+          <KindIcon className="w-3.5 h-3.5" />
+          {kindLabel}
+        </span>
+        <span className="font-mono-stat shrink-0">{rec.date}</span>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
+            {rec.title}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs text-zinc-300 mt-1 truncate">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: pal.base }}
+            />
+            <span className="font-bold" style={{ color: pal.text }}>
+              {rec.playerName}
+            </span>
+            <span aria-hidden="true" className="text-zinc-500">·</span>
+            <span className="truncate">{rec.secondaryMetric}</span>
+          </div>
+        </div>
+        <div className="text-right shrink-0">
+          <div
+            className="font-display text-2xl font-black tabular-nums leading-none"
+            style={{ color: pal.text }}
+          >
+            {rec.primaryMetric}
+          </div>
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-zinc-300 mt-1">
+            {rec.kind === 'doubles_clock' ? 'Details' : 'Heatmap'}
+            <ChevronRight className="w-3.5 h-3.5" />
+          </span>
+        </div>
+      </div>
+    </motion.button>
+  );
+});
 
 const PRACTICE_KIND_FILTERS: Array<{ id: PracticeKind | 'all'; label: string }> = [
   { id: 'all', label: 'All Drills' },
@@ -59,6 +191,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onReassignPracticeSession,
   onClearPracticeHistory,
   isClubMode = false,
+  canEditMatch,
+  onEditMatch,
   canDeleteMatch,
   onDeleteMatch,
   onClearHistory,
@@ -67,15 +201,32 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 }) => {
   const [scope, setScope] = useState<'matches' | 'practice'>(initialScope);
   const [filter, setFilter] = useState<string>('all');
-  const [selected, setSelected] = useState<MatchHistoryItem | null>(null);
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
 
   const [practiceKind, setPracticeKind] = useState<PracticeKind | 'all'>('all');
   const [practicePlayerId, setPracticePlayerId] = useState<string | 'all'>('all');
   const [selectedPracticeId, setSelectedPracticeId] = useState<string | null>(null);
 
+  const selected = selectedMatchId
+    ? history.find((m) => m.id === selectedMatchId) ?? null
+    : null;
+  const editingMatch = editingMatchId
+    ? history.find((m) => m.id === editingMatchId) ?? null
+    : null;
+
   const selectedPractice = selectedPracticeId
     ? practiceSessions.find((s) => s.id === selectedPracticeId) ?? null
     : null;
+
+  const handleSelectMatch = useCallback((id: string) => setSelectedMatchId(id), []);
+  const handleSelectPractice = useCallback((id: string) => setSelectedPracticeId(id), []);
+
+  const playerColorById = useMemo(() => {
+    const map = new Map<string, string>();
+    players.forEach((p) => map.set(p.id, p.color));
+    return map;
+  }, [players]);
 
   useEffect(() => {
     setScope(initialScope);
@@ -181,8 +332,6 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const activePracticePalette = activePracticePlayer
     ? getPlayerColorPalette(activePracticePlayer.color)
     : null;
-  const resolveSessionColor = (rec: PracticeSessionRecord) =>
-    players.find((p) => p.id === rec.playerId)?.color || rec.playerColor;
 
   return (
     <div className="space-y-4">
@@ -319,60 +468,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             ) : (
               <div className="surface-card rounded-2xl divide-y divide-white/[0.07] overflow-hidden">
                 {filtered.map((item, idx) => (
-                  <motion.button
+                  <HistoryMatchRow
                     key={item.id}
-                    type="button"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: Math.min(0.24, idx * 0.025) }}
-                    whileTap={{ scale: 0.99 }}
-                    onClick={() => setSelected(item)}
-                    className="w-full text-left p-4 space-y-2 hover:bg-white/[0.02] transition-colors"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-                      <span className="font-bold accent-text">{item.title}</span>
-                      <span className="font-mono-stat shrink-0">{item.date}</span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
-                        <span className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
-                          {item.winnerName}
-                        </span>
-                      </div>
-                      <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-zinc-400 shrink-0">
-                        Stats
-                        <ChevronRight className="w-4 h-4" />
-                      </span>
-                    </div>
-
-                    {item.scoreboard.length > 0 && (
-                      <div className="pt-2 hairline-t space-y-1">
-                        {item.scoreboard.map((row) => (
-                          <div
-                            key={`${item.id}_${row.playerId}`}
-                            className="flex items-center justify-between text-xs gap-2"
-                          >
-                            <span
-                              className={`truncate ${
-                                row.playerId === item.winnerId ? 'font-bold text-white' : 'text-zinc-400'
-                              }`}
-                            >
-                              {row.name}
-                            </span>
-                            <span
-                              className={`font-mono-stat font-semibold shrink-0 ${
-                                row.playerId === item.winnerId ? 'accent-text' : 'text-zinc-300'
-                              }`}
-                            >
-                              {row.scoreText}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </motion.button>
+                    item={item}
+                    idx={idx}
+                    onSelect={handleSelectMatch}
+                  />
                 ))}
               </div>
             )}
@@ -569,76 +670,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {filteredPractice.map((rec, idx) => {
-                  const KindIcon =
-                    rec.kind === 'checkout'
-                      ? Target
-                      : rec.kind === 'doubles_clock'
-                        ? Timer
-                        : TrendingUp;
-                  const kindLabel =
-                    rec.kind === 'checkout'
-                      ? 'Checkouts'
-                      : rec.kind === 'doubles_clock'
-                        ? 'Doubles Clock'
-                        : 'Scoring';
-                  const pal = getPlayerColorPalette(resolveSessionColor(rec));
-                  return (
-                    <motion.button
-                      key={rec.id}
-                      type="button"
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: Math.min(0.24, idx * 0.025) }}
-                      whileTap={{ scale: 0.99 }}
-                      onClick={() => setSelectedPracticeId(rec.id)}
-                      style={pal.cardStyle}
-                      className="w-full text-left p-4 rounded-2xl border space-y-2 transition-transform"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-                        <span
-                          className="inline-flex items-center gap-1.5 font-bold"
-                          style={{ color: pal.text }}
-                        >
-                          <KindIcon className="w-3.5 h-3.5" />
-                          {kindLabel}
-                        </span>
-                        <span className="font-mono-stat shrink-0">{rec.date}</span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
-                            {rec.title}
-                          </div>
-                          <div className="flex items-center gap-1.5 text-xs text-zinc-300 mt-1 truncate">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: pal.base }}
-                            />
-                            <span className="font-bold" style={{ color: pal.text }}>
-                              {rec.playerName}
-                            </span>
-                            <span aria-hidden="true" className="text-zinc-500">·</span>
-                            <span className="truncate">{rec.secondaryMetric}</span>
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div
-                            className="font-display text-2xl font-black tabular-nums leading-none"
-                            style={{ color: pal.text }}
-                          >
-                            {rec.primaryMetric}
-                          </div>
-                          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-zinc-300 mt-1">
-                            {rec.kind === 'doubles_clock' ? 'Details' : 'Heatmap'}
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </span>
-                        </div>
-                      </div>
-                    </motion.button>
-                  );
-                })}
+                {filteredPractice.map((rec, idx) => (
+                  <HistoryPracticeRow
+                    key={rec.id}
+                    rec={rec}
+                    idx={idx}
+                    color={playerColorById.get(rec.playerId) || rec.playerColor}
+                    onSelect={handleSelectPractice}
+                  />
+                ))}
               </div>
             )}
           </motion.div>
@@ -648,10 +688,20 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       <MatchDetailModal
         match={selected}
         players={players}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelectedMatchId(null)}
+        canEdit={canEditMatch}
+        onEdit={onEditMatch ? (item) => setEditingMatchId(item.id) : undefined}
         canDelete={canDeleteMatch}
         onDelete={onDeleteMatch}
       />
+      {onEditMatch && (
+        <EditMatchModal
+          match={editingMatch}
+          players={players}
+          onClose={() => setEditingMatchId(null)}
+          onSave={onEditMatch}
+        />
+      )}
       <PracticeDetailModal
         session={selectedPractice}
         players={players}

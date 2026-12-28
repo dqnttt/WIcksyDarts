@@ -1226,6 +1226,40 @@ export function buildVirtualPlayerFromHistory(
   return virtual;
 }
 
+export function buildAllVirtualPlayersFromHistory(
+  basePlayers: PlayerProfile[],
+  history: MatchHistoryItem[]
+): PlayerProfile[] {
+  const virtuals = basePlayers.map((bp) => ({
+    id: bp.id,
+    name: bp.name,
+    color: bp.color,
+    preferredDouble: bp.preferredDouble ?? 'any',
+    gamesPlayed: 0,
+    wins: 0,
+    highScore: 0,
+    count180s: 0,
+    bestCheckout: 0,
+    bestGolf: null,
+    stats: createEmptyStats(),
+  }));
+  const byId = new Map<string, PlayerProfile>();
+  for (let i = 0; i < virtuals.length; i++) {
+    byId.set(virtuals[i].id, virtuals[i]);
+  }
+  for (let i = 0; i < history.length; i++) {
+    const h = history[i];
+    const pids = h.participantIds;
+    if (!Array.isArray(pids)) continue;
+    for (let j = 0; j < pids.length; j++) {
+      const pid = pids[j];
+      const v = byId.get(pid);
+      if (v) accumulateMatchIntoVirtualPlayer(v, h, pid);
+    }
+  }
+  return virtuals;
+}
+
 export function buildVirtualHeadToHeadPlayer(
   history: MatchHistoryItem[],
   basePlayer: PlayerProfile,

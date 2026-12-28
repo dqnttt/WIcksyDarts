@@ -3,12 +3,15 @@ import { motion } from 'framer-motion';
 import { ChevronRight, Crown, Plus, Target, Trophy } from 'lucide-react';
 import { getCamdenEditions, getCamdenLeaderboard } from '../camden';
 import type { MatchHistoryItem, PlayerProfile } from '../types';
+import { EditMatchModal } from './EditMatchModal';
 import { MatchDetailModal } from './MatchDetailModal';
 
 interface ChampionshipHallProps {
   history: MatchHistoryItem[];
   players: PlayerProfile[];
   onLogPastGame: () => void;
+  canEditMatch?: (item: MatchHistoryItem) => boolean;
+  onEditMatch?: (original: MatchHistoryItem, updated: MatchHistoryItem) => void;
   canDeleteMatch?: (item: MatchHistoryItem) => boolean;
   onDeleteMatch?: (item: MatchHistoryItem) => void;
 }
@@ -17,10 +20,15 @@ export const ChampionshipHall: React.FC<ChampionshipHallProps> = ({
   history,
   players,
   onLogPastGame,
+  canEditMatch,
+  onEditMatch,
   canDeleteMatch,
   onDeleteMatch,
 }) => {
-  const [selected, setSelected] = useState<MatchHistoryItem | null>(null);
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
+  const selected = selectedMatchId ? history.find((m) => m.id === selectedMatchId) ?? null : null;
+  const editingMatch = editingMatchId ? history.find((m) => m.id === editingMatchId) ?? null : null;
 
   const editions = useMemo(() => getCamdenEditions(history, players), [history, players]);
   const leaderboard = useMemo(() => getCamdenLeaderboard(editions), [editions]);
@@ -56,7 +64,7 @@ export const ChampionshipHall: React.FC<ChampionshipHallProps> = ({
         {reigning ? (
           <button
             type="button"
-            onClick={() => setSelected(reigning.match)}
+            onClick={() => setSelectedMatchId(reigning.match.id)}
             className="w-full rounded-xl bg-black/35 border border-amber-400/30 p-3 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
           >
             <div className="flex items-center gap-3 min-w-0">
@@ -161,7 +169,7 @@ export const ChampionshipHall: React.FC<ChampionshipHallProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: Math.min(0.24, idx * 0.03) }}
                   whileTap={{ scale: 0.99 }}
-                  onClick={() => setSelected(ed.match)}
+                  onClick={() => setSelectedMatchId(ed.match.id)}
                   className="w-full text-left surface-card rounded-2xl p-3.5 border border-amber-400/20 hover:border-amber-400/45 transition-colors flex items-center gap-3"
                 >
                   <div className="w-14 h-14 rounded-xl bg-amber-950/50 border border-amber-400/35 flex flex-col items-center justify-center shrink-0">
@@ -214,10 +222,20 @@ export const ChampionshipHall: React.FC<ChampionshipHallProps> = ({
       <MatchDetailModal
         match={selected}
         players={players}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelectedMatchId(null)}
+        canEdit={canEditMatch}
+        onEdit={onEditMatch ? (item) => setEditingMatchId(item.id) : undefined}
         canDelete={canDeleteMatch}
         onDelete={onDeleteMatch}
       />
+      {onEditMatch && (
+        <EditMatchModal
+          match={editingMatch}
+          players={players}
+          onClose={() => setEditingMatchId(null)}
+          onSave={onEditMatch}
+        />
+      )}
     </div>
   );
 };

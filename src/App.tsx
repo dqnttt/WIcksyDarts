@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
   Award,
@@ -49,30 +49,54 @@ import {
   sanitizeId,
   saveActiveClubId,
   saveDeviceName,
+  updateClubMatch,
   uploadClubMatch,
   uploadClubPracticeSession,
   upsertClubPlayer,
 } from './clubSync';
-import { ClubSyncModal } from './components/ClubSyncModal';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getNewlyUnlockedBadges } from './achievements';
 import { type DartImpactKind, normalizeAnnouncerVoice, SoundFX, VoiceCaller } from './audio';
 import { ALL_DOUBLE_OPTIONS } from './checkouts';
-import { CastTvModal } from './components/CastTvModal';
 import { CelebrationBurst, CelebrationOverlay } from './components/CelebrationOverlay';
-import { HistoryView } from './components/HistoryView';
 import { LaunchSplash } from './components/LaunchSplash';
-import { LiveMatchModal } from './components/LiveMatchModal';
-import { LogPastCamdenModal } from './components/LogPastCamdenModal';
-import { MatchStatsDrawer } from './components/MatchStatsDrawer';
 import { MatchView } from './components/MatchView';
 import { Modal } from './components/Modal';
-import { PlayersView } from './components/PlayersView';
 import { PlayView } from './components/PlayView';
-import { PracticeArena } from './components/PracticeArena';
-import { SettingsView } from './components/SettingsView';
-import { StatsView } from './components/StatsView';
-import { TvScoreboardView } from './components/TvScoreboardView';
+
+const ClubSyncModal = lazy(() =>
+  import('./components/ClubSyncModal').then((m) => ({ default: m.ClubSyncModal }))
+);
+const CastTvModal = lazy(() =>
+  import('./components/CastTvModal').then((m) => ({ default: m.CastTvModal }))
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+const LiveMatchModal = lazy(() =>
+  import('./components/LiveMatchModal').then((m) => ({ default: m.LiveMatchModal }))
+);
+const LogPastCamdenModal = lazy(() =>
+  import('./components/LogPastCamdenModal').then((m) => ({ default: m.LogPastCamdenModal }))
+);
+const MatchStatsDrawer = lazy(() =>
+  import('./components/MatchStatsDrawer').then((m) => ({ default: m.MatchStatsDrawer }))
+);
+const PlayersView = lazy(() =>
+  import('./components/PlayersView').then((m) => ({ default: m.PlayersView }))
+);
+const PracticeArena = lazy(() =>
+  import('./components/PracticeArena').then((m) => ({ default: m.PracticeArena }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const StatsView = lazy(() =>
+  import('./components/StatsView').then((m) => ({ default: m.StatsView }))
+);
+const TvScoreboardView = lazy(() =>
+  import('./components/TvScoreboardView').then((m) => ({ default: m.TvScoreboardView }))
+);
 import { buildRemoteFinishSavePayload } from './liveFinishSync';
 import {
   countActiveTvViewers,
@@ -120,7 +144,7 @@ import {
 } from './constants';
 import {
   advanceTournamentWithWinner,
-  buildVirtualPlayerFromHistory,
+  buildAllVirtualPlayersFromHistory,
   createMatchState,
   createTournament,
   formatGolfRel,
@@ -194,9 +218,22 @@ function getMatchActiveTurnPlayerId(m: MatchState | null): string | null {
   return m.players[m.turnIndex]?.id ?? null;
 }
 
+function deepClone<T>(value: T): T {
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value);
+    } catch {
+      // Fallback below for older WebViews or non-cloneable values
+    }
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 function cloneMatchForUpdate<T extends MatchState>(curr: T): T {
   const { undoStack: _ignored, ...rest } = curr;
-  return JSON.parse(JSON.stringify({ ...rest, undoStack: [] })) as T;
+  const cloned = deepClone(rest) as T;
+  cloned.undoStack = [];
+  return cloned;
 }
 
 function isLocalServerRelayAvailable(): boolean {
@@ -453,8 +490,9 @@ export default function App() {
 
   const syncedClubPlayers = useMemo(
     () =>
-      clubPlayerDocs.map((cp) =>
-        buildVirtualPlayerFromHistory(clubPlayerDocToProfile(cp), clubMatches)
+      buildAllVirtualPlayersFromHistory(
+        clubPlayerDocs.map((cp) => clubPlayerDocToProfile(cp)),
+        clubMatches
       ),
     [clubPlayerDocs, clubMatches]
   );
@@ -1087,35 +1125,38 @@ export default function App() {
           : ALL_MODE_META[match.mode].label
       : 'Wicksy Darts';
 
-    const payload: TvCastPayload = {
-      updatedAt: Date.now(),
-      label,
-      match: match ? stripMatchForSync(match) : null,
-      recentWinner: tvRecentWinner,
-      celebration: tvLastCelebration,
-      dartEvent: tvLastDartEvent,
-    };
+    const needsLocalTvPayload = Boolean(tvChannelRef.current || relayAvailable);
+    if (needsLocalTvPayload) {
+      const payload: TvCastPayload = {
+        updatedAt: Date.now(),
+        label,
+        match: match ? stripMatchForSync(match) : null,
+        recentWinner: tvRecentWinner,
+        celebration: tvLastCelebration,
+        dartEvent: tvLastDartEvent,
+      };
 
-    try {
-      tvChannelRef.current?.postMessage(payload);
-    } catch {
-      // ignore
-    }
+      try {
+        tvChannelRef.current?.postMessage(payload);
+      } catch {
+        // ignore
+      }
 
-    if (relayAvailable) {
-      if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
-      tvSyncTimerRef.current = setTimeout(() => {
-        fetch(`./api/tv-state?room=${encodeURIComponent(effectiveTvRoom)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data) => {
-            if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
+      if (relayAvailable) {
+        if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
+        tvSyncTimerRef.current = setTimeout(() => {
+          fetch(`./api/tv-state?room=${encodeURIComponent(effectiveTvRoom)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
           })
-          .catch(() => {});
-      }, 140);
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
+            })
+            .catch(() => {});
+        }, 140);
+      }
     }
 
     const shouldPublishFirestore =
@@ -4010,10 +4051,145 @@ export default function App() {
     [showToast]
   );
 
+  const handleUpdateMatch = useCallback(
+    (original: MatchHistoryItem, updated: MatchHistoryItem) => {
+      if (isClubMode && activeClubId) {
+        updateClubMatch(activeClubId, updated)
+          .then(() => showToast('Match updated for club'))
+          .catch((err) => {
+            console.error('Club match update failed:', err);
+            showToast('Could not update match in club', true);
+          });
+        return;
+      }
+
+      const nextHistory = history.map((h) => (h.id === original.id ? updated : h));
+      setHistory(nextHistory);
+      persistHistory(nextHistory);
+
+      const oldParticipants = new Set(original.participantIds || []);
+      const newParticipants = new Set(updated.participantIds || []);
+      const winnerChanged = original.winnerId !== updated.winnerId;
+
+      const updatedPlayers = players.map((p) => {
+        const wasIn = oldParticipants.has(p.id);
+        const nowIn = newParticipants.has(p.id);
+        const wasWinner = original.winnerId === p.id;
+        const nowWinner = updated.winnerId === p.id;
+        const nextPs = updated.perPlayerStats?.[p.id];
+
+        if (!wasIn && !nowIn && !wasWinner && !nowWinner) return p;
+
+        const clone = ensurePlayerSchema(deepClone(p));
+        const mode = updated.mode;
+        const variantNum = Number(updated.variant || updated.subMode);
+
+        if (wasIn !== nowIn) {
+          const delta = nowIn ? 1 : -1;
+          clone.gamesPlayed = Math.max(0, clone.gamesPlayed + delta);
+          if (mode === 'x01') {
+            clone.stats.x01.overall.games = Math.max(0, clone.stats.x01.overall.games + delta);
+            if (clone.stats.x01.variants[variantNum]) {
+              clone.stats.x01.variants[variantNum].games = Math.max(
+                0,
+                clone.stats.x01.variants[variantNum].games + delta
+              );
+            }
+          } else if (mode === 'cricket') {
+            clone.stats.cricket.games = Math.max(0, clone.stats.cricket.games + delta);
+          } else if (mode === 'golf') {
+            clone.stats.golf.rounds = Math.max(0, clone.stats.golf.rounds + delta);
+          } else if (mode === 'killer') {
+            clone.stats.killer.games = Math.max(0, clone.stats.killer.games + delta);
+          } else {
+            clone.stats.extraModes.games = Math.max(0, clone.stats.extraModes.games + delta);
+          }
+        }
+
+        if (winnerChanged && wasWinner !== nowWinner) {
+          const winDelta = nowWinner ? 1 : -1;
+          clone.wins = Math.max(0, clone.wins + winDelta);
+          if (mode === 'x01') {
+            clone.stats.x01.overall.wins = Math.max(0, clone.stats.x01.overall.wins + winDelta);
+            if (clone.stats.x01.variants[variantNum]) {
+              clone.stats.x01.variants[variantNum].wins = Math.max(
+                0,
+                clone.stats.x01.variants[variantNum].wins + winDelta
+              );
+            }
+          } else if (mode === 'cricket') {
+            clone.stats.cricket.wins = Math.max(0, clone.stats.cricket.wins + winDelta);
+          } else if (mode === 'golf') {
+            clone.stats.golf.wins = Math.max(0, clone.stats.golf.wins + winDelta);
+          } else if (mode === 'killer') {
+            clone.stats.killer.wins = Math.max(0, clone.stats.killer.wins + winDelta);
+          } else {
+            clone.stats.extraModes.wins = Math.max(0, clone.stats.extraModes.wins + winDelta);
+          }
+        }
+
+        if (nowIn && nextPs && typeof nextPs === 'object') {
+          if (mode === 'x01') {
+            const hi = Number(nextPs.highestTurn) || 0;
+            const bo = Number(nextPs.bestCheckout) || 0;
+            const bl = Number(nextPs.bestLegDarts) || 0;
+            clone.highScore = Math.max(clone.highScore, hi);
+            clone.bestCheckout = Math.max(clone.bestCheckout, bo);
+            const buckets = [clone.stats.x01.overall];
+            if (clone.stats.x01.variants[variantNum]) buckets.push(clone.stats.x01.variants[variantNum]);
+            buckets.forEach((b) => {
+              b.highTurn = Math.max(b.highTurn, hi);
+              b.bestCheckout = Math.max(b.bestCheckout, bo);
+              if (nowWinner && bl > 0) {
+                b.bestLeg = b.bestLeg === null ? bl : Math.min(b.bestLeg, bl);
+              }
+            });
+          } else if (mode === 'cricket') {
+            const pts = Number(nextPs.pointsScored) || 0;
+            clone.stats.cricket.highPoints = Math.max(clone.stats.cricket.highPoints, pts);
+          } else if (mode === 'golf') {
+            const strokes = Number(nextPs.totalStrokes) || 0;
+            if (strokes > 0) {
+              clone.bestGolf = clone.bestGolf === null ? strokes : Math.min(clone.bestGolf, strokes);
+              clone.stats.golf.bestStrokes =
+                clone.stats.golf.bestStrokes === null
+                  ? strokes
+                  : Math.min(clone.stats.golf.bestStrokes, strokes);
+            }
+          }
+        }
+
+        return clone;
+      });
+
+      setPlayers(updatedPlayers);
+      persistPlayers(updatedPlayers);
+      SoundFX.tap();
+      showToast('Match updated');
+    },
+    [isClubMode, activeClubId, history, players, showToast]
+  );
+
   const handleOpenChampionshipHall = useCallback(() => {
     setStatsOpenHallToken((t) => t + 1);
     setActiveTab('stats');
   }, []);
+
+  const handleOverrideLiveTurn = useCallback(() => {
+    SoundFX.tap();
+    setLiveOverrideTurn(true);
+  }, []);
+
+  const handleOpenMatchStats = useCallback((focusId?: string) => {
+    SoundFX.tap();
+    setMatchStatsFocusId(focusId ?? null);
+    setMatchStatsOpen(true);
+  }, []);
+
+  const canEditHistoryMatch = useCallback(
+    (_item: MatchHistoryItem) => true,
+    []
+  );
 
   const canDeleteHistoryMatch = useCallback(
     (_item: MatchHistoryItem) => true,
@@ -4401,20 +4577,22 @@ export default function App() {
     const displayDartEvent = activeWatchDoc?.dartEvent ?? tvPayload.dartEvent ?? null;
     return (
       <MotionConfig reducedMotion={settings.lowPowerMode ? 'always' : 'user'}>
-        <TvScoreboardView
-          standalone
-          watchMode="standalone"
-          match={displayMatch}
-          label={displayLabel}
-          recentWinner={displayWinner}
-          celebration={displayCelebration}
-          dartEvent={displayDartEvent}
-          castUrl={tvCastUrl}
-          roomCode={effectiveTvRoom}
-          clubId={activeClubId || null}
-          clubName={activeClub?.name || null}
-          viewersCount={combinedTvViewers}
-        />
+        <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+          <TvScoreboardView
+            standalone
+            watchMode="standalone"
+            match={displayMatch}
+            label={displayLabel}
+            recentWinner={displayWinner}
+            celebration={displayCelebration}
+            dartEvent={displayDartEvent}
+            castUrl={tvCastUrl}
+            roomCode={effectiveTvRoom}
+            clubId={activeClubId || null}
+            clubName={activeClub?.name || null}
+            viewersCount={combinedTvViewers}
+          />
+        </Suspense>
       </MotionConfig>
     );
   }
@@ -4653,10 +4831,7 @@ export default function App() {
                     playerPreferredDoubles={playerPreferredDoubles}
                     liveLocked={liveTurnGate.locked}
                     liveTurnOwnerLabel={liveTurnGate.ownerLabel}
-                    onOverrideLiveTurn={() => {
-                      SoundFX.tap();
-                      setLiveOverrideTurn(true);
-                    }}
+                    onOverrideLiveTurn={handleOverrideLiveTurn}
                     onSetMultiplier={handleSetMultiplier}
                     onUndo={handleUndo}
                     onX01Dart={handleX01Dart}
@@ -4665,11 +4840,7 @@ export default function App() {
                     onGolfDart={handleGolfDart}
                     onKillerDart={handleKillerDart}
                     onExtraDart={handleExtraDart}
-                    onOpenStats={(focusId) => {
-                      SoundFX.tap();
-                      setMatchStatsFocusId(focusId ?? null);
-                      setMatchStatsOpen(true);
-                    }}
+                    onOpenStats={handleOpenMatchStats}
                   />
                 </motion.div>
               ) : activePractice && activePracticePlayer ? (
@@ -4741,6 +4912,7 @@ export default function App() {
                       )}
                     </div>
                   )}
+                  <Suspense fallback={null}>
                   <PracticeArena
                     key={activePractice.id}
                     saveId={activePractice.saveId}
@@ -4823,6 +4995,7 @@ export default function App() {
                     }}
                     onNotify={showToast}
                   />
+                  </Suspense>
                 </motion.div>
               ) : (
                 <motion.div
@@ -4903,6 +5076,7 @@ export default function App() {
                       liveRoomCode={liveRoom?.roomCode || null}
                     />
                   ) : activeTab === 'players' ? (
+                    <Suspense fallback={null}>
                     <PlayersView
                       players={activePlayers}
                       history={activeHistory}
@@ -4926,7 +5100,9 @@ export default function App() {
                       onUpdatePreferredDouble={handleUpdatePlayerPreferredDouble}
                       onClearPlayerHeatmap={handleClearPlayerHeatmap}
                     />
+                    </Suspense>
                   ) : activeTab === 'stats' ? (
+                    <Suspense fallback={null}>
                     <StatsView
                       players={activePlayers}
                       history={activeHistory}
@@ -4935,12 +5111,16 @@ export default function App() {
                       isClubMode={isClubMode}
                       openHallToken={statsOpenHallToken}
                       onLogPastCamden={() => setLogPastCamdenOpen(true)}
+                      canEditMatch={canEditHistoryMatch}
+                      onEditMatch={handleUpdateMatch}
                       canDeleteMatch={canDeleteHistoryMatch}
                       onDeleteMatch={handleDeleteMatch}
                       onResetAllStats={() => setConfirmResetStats(true)}
                       onClearPlayerHeatmap={handleClearPlayerHeatmap}
                     />
+                    </Suspense>
                   ) : activeTab === 'history' ? (
+                    <Suspense fallback={null}>
                     <HistoryView
                       history={activeHistory}
                       players={activePlayers}
@@ -4950,13 +5130,17 @@ export default function App() {
                       onReassignPracticeSession={handleReassignPracticeSession}
                       onClearPracticeHistory={() => setConfirmClearPractice(true)}
                       isClubMode={isClubMode}
+                      canEditMatch={canEditHistoryMatch}
+                      onEditMatch={handleUpdateMatch}
                       canDeleteMatch={canDeleteHistoryMatch}
                       onDeleteMatch={handleDeleteMatch}
                       onClearHistory={() => setConfirmClearHistory(true)}
                       onOpenChampionshipHall={handleOpenChampionshipHall}
                       onOpenLogPastCamden={() => setLogPastCamdenOpen(true)}
                     />
+                    </Suspense>
                   ) : (
+                    <Suspense fallback={null}>
                     <SettingsView
                       settings={settings}
                       players={activePlayers}
@@ -4970,6 +5154,7 @@ export default function App() {
                       onCopyBackup={handleCopyBackup}
                       onImportBackup={handleImportBackup}
                     />
+                    </Suspense>
                   )}
                 </motion.div>
               )}
@@ -5550,78 +5735,90 @@ export default function App() {
         </div>
       </Modal>
       {/* In-Match Live Stats Drawer & Leg Breakdown */}
-      <MatchStatsDrawer
-        open={matchStatsOpen}
-        match={match}
-        focusPlayerId={matchStatsFocusId}
-        onClose={() => setMatchStatsOpen(false)}
-      />
+      <Suspense fallback={null}>
+        {matchStatsOpen && (
+          <MatchStatsDrawer
+            open={matchStatsOpen}
+            match={match}
+            focusPlayerId={matchStatsFocusId}
+            onClose={() => setMatchStatsOpen(false)}
+          />
+        )}
 
-      {/* Second-Screen Cast to TV Modal (phone keeps scoring normally) */}
-      <CastTvModal
-        open={castModalOpen}
-        onClose={() => setCastModalOpen(false)}
-        castUrl={tvCastUrl}
-        roomCode={tvRoom}
-        effectiveRoomCode={effectiveTvRoom}
-        clubName={isClubMode ? activeClub?.name : null}
-        useClubTv={useClubTv}
-        onToggleUseClubTv={handleToggleUseClubTv}
-        onRegenerateRoomCode={handleRegenerateTvRoom}
-        viewers={combinedTvViewers}
-        onRefreshStatus={refreshTvStatus}
-        onPreviewTv={() => {
-          setTvWatchRoomCode(null);
-          setTvOverlayOpen(true);
-        }}
-        onNotify={showToast}
-      />
+        {/* Second-Screen Cast to TV Modal (phone keeps scoring normally) */}
+        {castModalOpen && (
+          <CastTvModal
+            open={castModalOpen}
+            onClose={() => setCastModalOpen(false)}
+            castUrl={tvCastUrl}
+            roomCode={tvRoom}
+            effectiveRoomCode={effectiveTvRoom}
+            clubName={isClubMode ? activeClub?.name : null}
+            useClubTv={useClubTv}
+            onToggleUseClubTv={handleToggleUseClubTv}
+            onRegenerateRoomCode={handleRegenerateTvRoom}
+            viewers={combinedTvViewers}
+            onRefreshStatus={refreshTvStatus}
+            onPreviewTv={() => {
+              setTvWatchRoomCode(null);
+              setTvOverlayOpen(true);
+            }}
+            onNotify={showToast}
+          />
+        )}
 
-      {/* Live Multi-Phone Match Modal */}
-      <LiveMatchModal
-        open={liveModalOpen}
-        onClose={() => setLiveModalOpen(false)}
-        liveRoom={liveRoom}
-        deviceId={deviceId}
-        hasActiveMatch={Boolean(match && !match._finished)}
-        onHostCurrentMatch={handleHostCurrentMatch}
-        onJoinRoomByCode={handleJoinLiveRoomByCode}
-        onUpdateMySeats={handleUpdateMyLiveSeats}
-        onLeaveLiveRoom={handleLeaveLiveRoom}
-        onNotify={showToast}
-      />
+        {/* Live Multi-Phone Match Modal */}
+        {liveModalOpen && (
+          <LiveMatchModal
+            open={liveModalOpen}
+            onClose={() => setLiveModalOpen(false)}
+            liveRoom={liveRoom}
+            deviceId={deviceId}
+            hasActiveMatch={Boolean(match && !match._finished)}
+            onHostCurrentMatch={handleHostCurrentMatch}
+            onJoinRoomByCode={handleJoinLiveRoomByCode}
+            onUpdateMySeats={handleUpdateMyLiveSeats}
+            onLeaveLiveRoom={handleLeaveLiveRoom}
+            onNotify={showToast}
+          />
+        )}
 
-      {/* Shared Club Sync Modal */}
-      <ClubSyncModal
-        open={clubSyncOpen}
-        onClose={() => setClubSyncOpen(false)}
-        deviceId={deviceId}
-        deviceName={deviceName}
-        activeClub={isClubMode ? activeClub : null}
-        members={clubMembers}
-        syncedPlayerCount={clubPlayerDocs.length}
-        syncedMatchCount={clubMatches.length}
-        syncedPracticeCount={clubPracticeSessions.length}
-        localExtraPlayersCount={localExtraCounts.players}
-        localExtraMatchesCount={localExtraCounts.matches}
-        localExtraPracticeCount={localExtraCounts.practice}
-        initialJoinCode={pendingClubCode}
-        busy={clubBusy}
-        onCreateClub={handleCreateClub}
-        onJoinClub={handleJoinClub}
-        onPushLocal={handlePushLocalToClub}
-        onLeaveClub={handleLeaveClub}
-        onReclaimOwner={handleReclaimClubOwner}
-        onRemoveMember={handleRemoveClubMember}
-        onNotify={showToast}
-      />
+        {/* Shared Club Sync Modal */}
+        {clubSyncOpen && (
+          <ClubSyncModal
+            open={clubSyncOpen}
+            onClose={() => setClubSyncOpen(false)}
+            deviceId={deviceId}
+            deviceName={deviceName}
+            activeClub={isClubMode ? activeClub : null}
+            members={clubMembers}
+            syncedPlayerCount={clubPlayerDocs.length}
+            syncedMatchCount={clubMatches.length}
+            syncedPracticeCount={clubPracticeSessions.length}
+            localExtraPlayersCount={localExtraCounts.players}
+            localExtraMatchesCount={localExtraCounts.matches}
+            localExtraPracticeCount={localExtraCounts.practice}
+            initialJoinCode={pendingClubCode}
+            busy={clubBusy}
+            onCreateClub={handleCreateClub}
+            onJoinClub={handleJoinClub}
+            onPushLocal={handlePushLocalToClub}
+            onLeaveClub={handleLeaveClub}
+            onReclaimOwner={handleReclaimClubOwner}
+            onRemoveMember={handleRemoveClubMember}
+            onNotify={showToast}
+          />
+        )}
 
-      <LogPastCamdenModal
-        open={logPastCamdenOpen}
-        players={activePlayers}
-        onClose={() => setLogPastCamdenOpen(false)}
-        onSave={handleSavePastCamden}
-      />
+        {logPastCamdenOpen && (
+          <LogPastCamdenModal
+            open={logPastCamdenOpen}
+            players={activePlayers}
+            onClose={() => setLogPastCamdenOpen(false)}
+            onSave={handleSavePastCamden}
+          />
+        )}
+      </Suspense>
 
       {/* Instant In-App / Direct-Download App Update Modal */}
       <Modal
@@ -5773,6 +5970,7 @@ export default function App() {
 
       {/* Optional Fullscreen In-App TV Scoreboard (local preview OR live remote Club/Room TV) */}
       {tvOverlayOpen && (
+        <Suspense fallback={null}>
         <TvScoreboardView
           watchMode={tvWatchRoomCode !== null ? 'remote' : 'preview'}
           match={tvWatchRoomCode !== null ? (remoteTvDoc?.matchState ?? null) : match}
@@ -5810,6 +6008,7 @@ export default function App() {
             setRemoteTvDoc(null);
           }}
         />
+        </Suspense>
       )}
       </div>
     </MotionConfig>

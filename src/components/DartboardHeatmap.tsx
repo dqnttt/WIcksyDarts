@@ -48,19 +48,74 @@ function wedgePath(rIn: number, rOut: number, aStart: number, aEnd: number) {
   return `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${rOut} ${rOut} 0 0 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} L ${p3.x.toFixed(2)} ${p3.y.toFixed(2)} A ${rIn} ${rIn} 0 0 0 ${p4.x.toFixed(2)} ${p4.y.toFixed(2)} Z`;
 }
 
-/** Donut ring path for Outer Bull so heat never leaks into Inner Bull */
-function outerBullRingPath() {
-  return [
-    `M ${CX} ${CY - R_SBULL}`,
-    `A ${R_SBULL} ${R_SBULL} 0 1 0 ${CX} ${CY + R_SBULL}`,
-    `A ${R_SBULL} ${R_SBULL} 0 1 0 ${CX} ${CY - R_SBULL}`,
-    'Z',
-    `M ${CX} ${CY - R_DBULL}`,
-    `A ${R_DBULL} ${R_DBULL} 0 1 1 ${CX} ${CY + R_DBULL}`,
-    `A ${R_DBULL} ${R_DBULL} 0 1 1 ${CX} ${CY - R_DBULL}`,
-    'Z',
-  ].join(' ');
+/** Precomputed donut ring path for Outer Bull so heat never leaks into Inner Bull */
+const OUTER_BULL_RING_PATH = [
+  `M ${CX} ${CY - R_SBULL}`,
+  `A ${R_SBULL} ${R_SBULL} 0 1 0 ${CX} ${CY + R_SBULL}`,
+  `A ${R_SBULL} ${R_SBULL} 0 1 0 ${CX} ${CY - R_SBULL}`,
+  'Z',
+  `M ${CX} ${CY - R_DBULL}`,
+  `A ${R_DBULL} ${R_DBULL} 0 1 1 ${CX} ${CY + R_DBULL}`,
+  `A ${R_DBULL} ${R_DBULL} 0 1 1 ${CX} ${CY - R_DBULL}`,
+  'Z',
+].join(' ');
+
+const INNER_BULL_PATH = `M ${CX} ${CY - R_DBULL} A ${R_DBULL} ${R_DBULL} 0 1 0 ${CX} ${CY + R_DBULL} A ${R_DBULL} ${R_DBULL} 0 1 0 ${CX} ${CY - R_DBULL} Z`;
+
+interface SectorGeometry {
+  sec: number;
+  even: boolean;
+  baseSingle: string;
+  baseRing: string;
+  innerSinglePath: string;
+  triplePath: string;
+  outerSinglePath: string;
+  doublePath: string;
+  innerSingleCenter: { x: number; y: number };
+  tripleCenter: { x: number; y: number };
+  outerSingleCenter: { x: number; y: number };
+  doubleCenter: { x: number; y: number };
+  labelX: string;
+  labelY: string;
+  wireX1: string;
+  wireY1: string;
+  wireX2: string;
+  wireY2: string;
 }
+
+const SECTOR_GEOMETRY: SectorGeometry[] = BOARD_SECTORS.map((sec, idx) => {
+  const aMid = idx * 18;
+  const aStart = aMid - 9;
+  const aEnd = aMid + 9;
+  const even = idx % 2 === 0;
+  const labelPos = polarToXY(115, aMid);
+  const wireIn = polarToXY(R_SBULL, aStart);
+  const wireOut = polarToXY(R_DOUBLE, aStart);
+  return {
+    sec,
+    even,
+    baseSingle: even ? '#0e131d' : '#182030',
+    baseRing: even ? '#132a22' : '#311419',
+    innerSinglePath: wedgePath(R_SBULL, R_INNER_SINGLE, aStart, aEnd),
+    triplePath: wedgePath(R_INNER_SINGLE, R_TRIPLE, aStart, aEnd),
+    outerSinglePath: wedgePath(R_TRIPLE, R_OUTER_SINGLE, aStart, aEnd),
+    doublePath: wedgePath(R_OUTER_SINGLE, R_DOUBLE, aStart, aEnd),
+    innerSingleCenter: polarToXY((R_SBULL + R_INNER_SINGLE) / 2, aMid),
+    tripleCenter: polarToXY((R_INNER_SINGLE + R_TRIPLE) / 2, aMid),
+    outerSingleCenter: polarToXY((R_TRIPLE + R_OUTER_SINGLE) / 2, aMid),
+    doubleCenter: polarToXY((R_OUTER_SINGLE + R_DOUBLE) / 2, aMid),
+    labelX: labelPos.x.toFixed(1),
+    labelY: labelPos.y.toFixed(1),
+    wireX1: wireIn.x.toFixed(2),
+    wireY1: wireIn.y.toFixed(2),
+    wireX2: wireOut.x.toFixed(2),
+    wireY2: wireOut.y.toFixed(2),
+  };
+});
+
+const SECTOR_GEOM_BY_NUM = new Map<number, SectorGeometry>(
+  SECTOR_GEOMETRY.map((g) => [g.sec, g])
+);
 
 function parseHitKey(key: string): { sec: number; mult: 1 | 2 | 3 } {
   if (key === 'DBULL') return { sec: 25, mult: 2 };
@@ -125,7 +180,7 @@ interface PreciseThermalZone {
   evenOdd?: boolean;
 }
 
-export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
+export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = React.memo(({
   hitMap,
   stats,
   playerName,
@@ -216,7 +271,7 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
         zones.push({
           id: `tz_dbull`,
           zone,
-          path: `M ${CX} ${CY - R_DBULL} A ${R_DBULL} ${R_DBULL} 0 1 0 ${CX} ${CY + R_DBULL} A ${R_DBULL} ${R_DBULL} 0 1 0 ${CX} ${CY - R_DBULL} Z`,
+          path: INNER_BULL_PATH,
           cx: CX,
           cy: CY,
           gradR: R_DBULL * 1.15,
@@ -228,7 +283,7 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
         zones.push({
           id: `tz_sbull`,
           zone,
-          path: outerBullRingPath(),
+          path: OUTER_BULL_RING_PATH,
           cx: CX,
           cy: CY,
           gradR: R_SBULL * 1.05,
@@ -238,32 +293,27 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
           evenOdd: true,
         });
       } else {
-        const idx = BOARD_SECTORS.indexOf(sec as (typeof BOARD_SECTORS)[number]);
-        if (idx >= 0) {
-          const aMid = idx * 18;
-          const aStart = aMid - 9;
-          const aEnd = aMid + 9;
+        const geom = SECTOR_GEOM_BY_NUM.get(sec);
+        if (geom) {
           if (mult === 3) {
-            const center = polarToXY((R_INNER_SINGLE + R_TRIPLE) / 2, aMid);
             zones.push({
               id: `tz_${zone}`,
               zone,
-              path: wedgePath(R_INNER_SINGLE, R_TRIPLE, aStart, aEnd),
-              cx: center.x,
-              cy: center.y,
+              path: geom.triplePath,
+              cx: geom.tripleCenter.x,
+              cy: geom.tripleCenter.y,
               gradR: 13,
               edgeColor,
               coreColor,
               ratio,
             });
           } else if (mult === 2) {
-            const center = polarToXY((R_OUTER_SINGLE + R_DOUBLE) / 2, aMid);
             zones.push({
               id: `tz_${zone}`,
               zone,
-              path: wedgePath(R_OUTER_SINGLE, R_DOUBLE, aStart, aEnd),
-              cx: center.x,
-              cy: center.y,
+              path: geom.doublePath,
+              cx: geom.doubleCenter.x,
+              cy: geom.doubleCenter.y,
               gradR: 17,
               edgeColor,
               coreColor,
@@ -271,14 +321,12 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
             });
           } else {
             // Single hits fill both exact inner & outer single segments independently — never crossing Triple/Double wires
-            const innerC = polarToXY((R_SBULL + R_INNER_SINGLE) / 2, aMid);
-            const outerC = polarToXY((R_TRIPLE + R_OUTER_SINGLE) / 2, aMid);
             zones.push({
               id: `tz_${zone}_in`,
               zone,
-              path: wedgePath(R_SBULL, R_INNER_SINGLE, aStart, aEnd),
-              cx: innerC.x,
-              cy: innerC.y,
+              path: geom.innerSinglePath,
+              cx: geom.innerSingleCenter.x,
+              cy: geom.innerSingleCenter.y,
               gradR: 22,
               edgeColor,
               coreColor,
@@ -287,9 +335,9 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
             zones.push({
               id: `tz_${zone}_out`,
               zone,
-              path: wedgePath(R_TRIPLE, R_OUTER_SINGLE, aStart, aEnd),
-              cx: outerC.x,
-              cy: outerC.y,
+              path: geom.outerSinglePath,
+              cx: geom.outerSingleCenter.x,
+              cy: geom.outerSingleCenter.y,
               gradR: 20,
               edgeColor,
               coreColor,
@@ -470,17 +518,11 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
           <circle cx={CX} cy={CY} r="122" fill="#090d16" />
 
           {/* Base Sisal Board Sectors */}
-          {BOARD_SECTORS.map((sec, idx) => {
-            const aStart = idx * 18 - 9;
-            const aEnd = idx * 18 + 9;
-            const even = idx % 2 === 0;
-            const baseSingle = even ? '#0e131d' : '#182030';
-            const baseRing = even ? '#132a22' : '#311419';
-
+          {SECTOR_GEOMETRY.map((g) => {
+            const { sec, baseSingle, baseRing } = g;
             const sPin = viewMode === 'pins' ? pinTintStyle(`S${sec}`) : null;
             const tPin = viewMode === 'pins' ? pinTintStyle(`T${sec}`) : null;
             const dPin = viewMode === 'pins' ? pinTintStyle(`D${sec}`) : null;
-            const labelPos = polarToXY(115, idx * 18);
 
             const isLabelHot =
               selectedKey === `S${sec}` ||
@@ -494,45 +536,45 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
 
             return (
               <g key={sec}>
-                <path d={wedgePath(R_SBULL, R_INNER_SINGLE, aStart, aEnd)} fill={baseSingle} />
+                <path d={g.innerSinglePath} fill={baseSingle} />
                 {sPin && (
                   <path
-                    d={wedgePath(R_SBULL, R_INNER_SINGLE, aStart, aEnd)}
+                    d={g.innerSinglePath}
                     fill={sPin.fill}
                     fillOpacity={sPin.opacity}
                   />
                 )}
 
-                <path d={wedgePath(R_INNER_SINGLE, R_TRIPLE, aStart, aEnd)} fill={baseRing} />
+                <path d={g.triplePath} fill={baseRing} />
                 {tPin && (
                   <path
-                    d={wedgePath(R_INNER_SINGLE, R_TRIPLE, aStart, aEnd)}
+                    d={g.triplePath}
                     fill={tPin.fill}
                     fillOpacity={tPin.opacity}
                   />
                 )}
 
-                <path d={wedgePath(R_TRIPLE, R_OUTER_SINGLE, aStart, aEnd)} fill={baseSingle} />
+                <path d={g.outerSinglePath} fill={baseSingle} />
                 {sPin && (
                   <path
-                    d={wedgePath(R_TRIPLE, R_OUTER_SINGLE, aStart, aEnd)}
+                    d={g.outerSinglePath}
                     fill={sPin.fill}
                     fillOpacity={sPin.opacity}
                   />
                 )}
 
-                <path d={wedgePath(R_OUTER_SINGLE, R_DOUBLE, aStart, aEnd)} fill={baseRing} />
+                <path d={g.doublePath} fill={baseRing} />
                 {dPin && (
                   <path
-                    d={wedgePath(R_OUTER_SINGLE, R_DOUBLE, aStart, aEnd)}
+                    d={g.doublePath}
                     fill={dPin.fill}
                     fillOpacity={dPin.opacity}
                   />
                 )}
 
                 <text
-                  x={labelPos.x.toFixed(1)}
-                  y={labelPos.y.toFixed(1)}
+                  x={g.labelX}
+                  y={g.labelY}
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill={isLabelHot ? '#fef08a' : '#94a3b8'}
@@ -548,10 +590,10 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
           })}
 
           {/* Base Outer Bull (25 donut) & Inner Bull (50 circle) */}
-          <path d={outerBullRingPath()} fill="#133326" fillRule="evenodd" />
+          <path d={OUTER_BULL_RING_PATH} fill="#133326" fillRule="evenodd" />
           {viewMode === 'pins' && pinTintStyle('SBULL') && (
             <path
-              d={outerBullRingPath()}
+              d={OUTER_BULL_RING_PATH}
               fillRule="evenodd"
               fill={pinTintStyle('SBULL')!.fill}
               fillOpacity={pinTintStyle('SBULL')!.opacity}
@@ -592,19 +634,15 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
             <circle cx={CX} cy={CY} r={R_INNER_SINGLE} />
             <circle cx={CX} cy={CY} r={R_SBULL} />
             <circle cx={CX} cy={CY} r={R_DBULL} />
-            {BOARD_SECTORS.map((sec, idx) => {
-              const inner = polarToXY(R_SBULL, idx * 18 - 9);
-              const outer = polarToXY(R_DOUBLE, idx * 18 - 9);
-              return (
-                <line
-                  key={`ws_${sec}`}
-                  x1={inner.x.toFixed(2)}
-                  y1={inner.y.toFixed(2)}
-                  x2={outer.x.toFixed(2)}
-                  y2={outer.y.toFixed(2)}
-                />
-              );
-            })}
+            {SECTOR_GEOMETRY.map((g) => (
+              <line
+                key={`ws_${g.sec}`}
+                x1={g.wireX1}
+                y1={g.wireY1}
+                x2={g.wireX2}
+                y2={g.wireY2}
+              />
+            ))}
           </g>
           <g fill="none" stroke="#e2e8f0" strokeOpacity="0.42" strokeWidth="0.55" pointerEvents="none">
             <circle cx={CX} cy={CY} r={R_DOUBLE} strokeOpacity="0.58" strokeWidth="0.7" />
@@ -613,19 +651,15 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
             <circle cx={CX} cy={CY} r={R_INNER_SINGLE} />
             <circle cx={CX} cy={CY} r={R_SBULL} strokeOpacity="0.5" />
             <circle cx={CX} cy={CY} r={R_DBULL} strokeOpacity="0.65" />
-            {BOARD_SECTORS.map((sec, idx) => {
-              const inner = polarToXY(R_SBULL, idx * 18 - 9);
-              const outer = polarToXY(R_DOUBLE, idx * 18 - 9);
-              return (
-                <line
-                  key={`wh_${sec}`}
-                  x1={inner.x.toFixed(2)}
-                  y1={inner.y.toFixed(2)}
-                  x2={outer.x.toFixed(2)}
-                  y2={outer.y.toFixed(2)}
-                />
-              );
-            })}
+            {SECTOR_GEOMETRY.map((g) => (
+              <line
+                key={`wh_${g.sec}`}
+                x1={g.wireX1}
+                y1={g.wireY1}
+                x2={g.wireX2}
+                y2={g.wireY2}
+              />
+            ))}
           </g>
 
           {/* Subtle Inner Edge Depth Vignette */}
@@ -676,7 +710,7 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
                 />
               ) : (
                 <path
-                  d={outerBullRingPath()}
+                  d={OUTER_BULL_RING_PATH}
                   fill="none"
                   fillRule="evenodd"
                   stroke="#fef08a"
@@ -684,14 +718,12 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
                 />
               );
             }
-            const idx = BOARD_SECTORS.indexOf(sec as (typeof BOARD_SECTORS)[number]);
-            if (idx < 0) return null;
-            const aStart = idx * 18 - 9;
-            const aEnd = idx * 18 + 9;
+            const geom = SECTOR_GEOM_BY_NUM.get(sec);
+            if (!geom) return null;
             if (mult === 3) {
               return (
                 <path
-                  d={wedgePath(R_INNER_SINGLE, R_TRIPLE, aStart, aEnd)}
+                  d={geom.triplePath}
                   fill="none"
                   stroke="#fef08a"
                   strokeWidth="1.8"
@@ -701,7 +733,7 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
             if (mult === 2) {
               return (
                 <path
-                  d={wedgePath(R_OUTER_SINGLE, R_DOUBLE, aStart, aEnd)}
+                  d={geom.doublePath}
                   fill="none"
                   stroke="#fef08a"
                   strokeWidth="1.8"
@@ -710,8 +742,8 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
             }
             return (
               <g fill="none" stroke="#fef08a" strokeWidth="1.6">
-                <path d={wedgePath(R_SBULL, R_INNER_SINGLE, aStart, aEnd)} />
-                <path d={wedgePath(R_TRIPLE, R_OUTER_SINGLE, aStart, aEnd)} />
+                <path d={geom.innerSinglePath} />
+                <path d={geom.outerSinglePath} />
               </g>
             );
           })()}
@@ -833,4 +865,4 @@ export const DartboardHeatmap: React.FC<DartboardHeatmapProps> = ({
       )}
     </div>
   );
-};
+});

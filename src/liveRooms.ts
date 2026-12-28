@@ -117,33 +117,38 @@ function clampStr(val: unknown, fallback: string, minLen: number, maxLen: number
 
 function sanitizeValue<T>(value: T): T {
   if (value === null || value === undefined) return value;
-  if (typeof value === 'number') {
+  const t = typeof value;
+  if (t === 'number') {
     return (Number.isFinite(value) ? value : 0) as T;
   }
+  if (t !== 'object') return value;
   if (Array.isArray(value)) {
-    return value
-      .filter((item) => item !== undefined)
-      .map((item) => sanitizeValue(item)) as T;
-  }
-  if (typeof value === 'object') {
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) return value;
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v === undefined) continue;
-      out[k] = sanitizeValue(v);
+    const out: unknown[] = [];
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
+      if (item !== undefined) out.push(sanitizeValue(item));
     }
     return out as T;
   }
-  return value;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  const keys = Object.keys(src);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const v = src[k];
+    if (v !== undefined) out[k] = sanitizeValue(v);
+  }
+  return out as T;
 }
 
 export function stripMatchForSync(match: MatchState): MatchState {
-  const cloned = sanitizeValue({
-    ...match,
+  const { undoStack: _ignored, ...rest } = match;
+  return sanitizeValue({
+    ...rest,
     undoStack: [],
-  });
-  return cloned;
+  }) as MatchState;
 }
 
 function sanitizeEvent(ev: LiveMatchEvent | null | undefined): LiveMatchEvent | null {

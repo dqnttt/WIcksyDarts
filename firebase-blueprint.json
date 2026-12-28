@@ -136,7 +136,7 @@
     },
     "ClubMatch": {
       "title": "ClubMatch",
-      "description": "Immutable completed darts match recorded by any club member from their device.",
+      "description": "Completed darts match recorded by any club member, supporting validated post-match edits.",
       "type": "object",
       "properties": {
         "id": {
@@ -209,6 +209,10 @@
           "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
           "type": "string",
           "format": "date-time"
         }
@@ -489,7 +493,7 @@
     },
     "/clubs/{clubId}/matches/{matchId}": {
       "schema": { "$ref": "#/entities/ClubMatch" },
-      "description": "Append-only completed match history records aggregated into career stats on every member device."
+      "description": "Completed match history records aggregated into career stats on every member device, supporting validated edits."
     },
     "/clubs/{clubId}/practiceSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/ClubPracticeSession" },

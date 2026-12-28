@@ -12,7 +12,7 @@ interface ScoreWormChartProps {
   lowPower?: boolean;
 }
 
-export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
+export const ScoreWormChart: React.FC<ScoreWormChartProps> = React.memo(({
   series,
   title = 'Score Worm',
   showTable = false,
@@ -28,33 +28,28 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
     if (!fill) return;
     const el = plotWrapRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
     const update = () => {
       const rect = el.getBoundingClientRect();
       const w = Math.max(200, Math.round(rect.width));
       const h = Math.max(76, Math.round(rect.height));
       setFillBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        update();
+      });
+    };
     update();
-    const ro = new ResizeObserver(update);
+    const ro = new ResizeObserver(scheduleUpdate);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [fill]);
-
-  const cleanSeries = series
-    .map((s) => ({
-      name: s.name || 'Player',
-      color: s.color || '#10b981',
-      history: Array.isArray(s.scoreHistory) && s.scoreHistory.length > 0 ? s.scoreHistory : [0],
-    }))
-    .filter((s) => s.history.length > 0);
-
-  if (cleanSeries.length === 0) return null;
-
-  const maxLen = Math.max(2, ...cleanSeries.map((s) => s.history.length));
-  const allVals = cleanSeries.flatMap((s) => s.history);
-  const minVal = Math.min(0, ...allVals);
-  const maxVal = Math.max(10, ...allVals);
-  const span = Math.max(1, maxVal - minVal);
 
   const width = fill ? fillBox.w : 360;
   const height = fill ? fillBox.h : compact ? 92 : 136;
@@ -65,9 +60,45 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
-  const xFor = (i: number) => padL + (i / (maxLen - 1)) * plotW;
-  const yFor = (v: number) => padT + (1 - (v - minVal) / span) * plotH;
-  const zeroY = yFor(0);
+  const chartData = React.useMemo(() => {
+    const cleanSeries = series
+      .map((s) => ({
+        name: s.name || 'Player',
+        color: s.color || '#10b981',
+        history: Array.isArray(s.scoreHistory) && s.scoreHistory.length > 0 ? s.scoreHistory : [0],
+      }))
+      .filter((s) => s.history.length > 0);
+    if (cleanSeries.length === 0) return null;
+
+    let maxLen = 2;
+    let minVal = 0;
+    let maxVal = 10;
+    for (let i = 0; i < cleanSeries.length; i++) {
+      const h = cleanSeries[i].history;
+      if (h.length > maxLen) maxLen = h.length;
+      for (let j = 0; j < h.length; j++) {
+        if (h[j] < minVal) minVal = h[j];
+        if (h[j] > maxVal) maxVal = h[j];
+      }
+    }
+    const span = Math.max(1, maxVal - minVal);
+    const xFor = (i: number) => padL + (i / (maxLen - 1)) * plotW;
+    const yFor = (v: number) => padT + (1 - (v - minVal) / span) * plotH;
+    const zeroY = yFor(0);
+
+    const seriesPaths = cleanSeries.map((s) => ({
+      ...s,
+      pathD: s.history
+        .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xFor(i).toFixed(1)} ${yFor(v).toFixed(1)}`)
+        .join(' '),
+      points: s.history.map((v, i) => ({ x: xFor(i), y: yFor(v), idx: i })),
+    }));
+
+    return { cleanSeries, seriesPaths, maxLen, minVal, span, zeroY, xFor };
+  }, [series, padL, padT, plotW, plotH]);
+
+  if (!chartData) return null;
+  const { cleanSeries, seriesPaths, maxLen, minVal, span, zeroY, xFor } = chartData;
 
   return (
     <div
@@ -152,11 +183,7 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
           );
         })}
 
-        {cleanSeries.map((s) => {
-          const pathD = s.history
-            .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xFor(i).toFixed(1)} ${yFor(v).toFixed(1)}`)
-            .join(' ');
-          return (
+        {seriesPaths.map((s) => (
             <g key={s.name}>
               {lowPower ? (
                 <path
@@ -165,7 +192,7 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
                   strokeWidth="2.4"
                   strokeLinejoin="round"
                   strokeLinecap="round"
-                  d={pathD}
+                  d={s.pathD}
                 />
               ) : (
                 <motion.path
@@ -177,14 +204,14 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
                   strokeWidth="2.4"
                   strokeLinejoin="round"
                   strokeLinecap="round"
-                  d={pathD}
+                  d={s.pathD}
                 />
               )}
-              {s.history.map((v, i) => (
+              {s.points.map((pt) => (
                 <circle
-                  key={`${s.name}_${i}`}
-                  cx={xFor(i)}
-                  cy={yFor(v)}
+                  key={`${s.name}_${pt.idx}`}
+                  cx={pt.x}
+                  cy={pt.y}
                   r="2.4"
                   fill={s.color}
                   stroke="#070b13"
@@ -192,8 +219,7 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
                 />
               ))}
             </g>
-          );
-        })}
+          ))}
         </svg>
       </div>
 
@@ -252,4 +278,4 @@ export const ScoreWormChart: React.FC<ScoreWormChartProps> = ({
       )}
     </div>
   );
-};
+});

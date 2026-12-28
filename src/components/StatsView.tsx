@@ -27,6 +27,8 @@ interface StatsViewProps {
   isClubMode?: boolean;
   openHallToken?: number;
   onLogPastCamden?: () => void;
+  canEditMatch?: (item: MatchHistoryItem) => boolean;
+  onEditMatch?: (original: MatchHistoryItem, updated: MatchHistoryItem) => void;
   canDeleteMatch?: (item: MatchHistoryItem) => boolean;
   onDeleteMatch?: (item: MatchHistoryItem) => void;
   onResetAllStats: () => void;
@@ -109,6 +111,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
   isClubMode = false,
   openHallToken = 0,
   onLogPastCamden,
+  canEditMatch,
+  onEditMatch,
   canDeleteMatch,
   onDeleteMatch,
   onResetAllStats,
@@ -485,6 +489,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
           history={history}
           players={players}
           onLogPastGame={() => onLogPastCamden?.()}
+          canEditMatch={canEditMatch}
+          onEditMatch={onEditMatch}
           canDeleteMatch={canDeleteMatch}
           onDeleteMatch={onDeleteMatch}
         />

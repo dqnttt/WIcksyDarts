@@ -191,8 +191,7 @@ function sanitizeForFirestore<T>(value: T): T {
   return value;
 }
 
-function buildClubMatchPayload(item: MatchHistoryItem, deviceId: string) {
-  const id = sanitizeId(item.id, 80);
+function buildClubMatchEditableFields(item: MatchHistoryItem): Record<string, unknown> {
   const participantIds = (Array.isArray(item.participantIds) ? item.participantIds : [])
     .slice(0, 16)
     .map((pid) => clampString(pid, 'unknown', 1, 80));
@@ -223,10 +222,8 @@ function buildClubMatchPayload(item: MatchHistoryItem, deviceId: string) {
       }
     });
 
-  const payload: Record<string, unknown> = {
-    id,
+  const fields: Record<string, unknown> = {
     timestamp: typeof item.timestamp === 'number' && Number.isFinite(item.timestamp) ? item.timestamp : Date.now(),
-    mode: item.mode,
     variant: clampString(item.variant, item.mode, 1, 30),
     subMode: typeof item.subMode === 'number' && Number.isFinite(item.subMode) ? item.subMode : null,
     title: clampString(item.title, item.mode.toUpperCase(), 1, 80),
@@ -238,8 +235,6 @@ function buildClubMatchPayload(item: MatchHistoryItem, deviceId: string) {
     summary: clampString(item.summary, '', 0, 200),
     date: clampString(item.date, new Date().toLocaleDateString(), 1, 60),
     hasCpu: Boolean(item.hasCpu),
-    recordedByUid: sanitizeId(deviceId, 128),
-    createdAt: serverTimestamp(),
   };
 
   if (item.playerHeatmaps && typeof item.playerHeatmaps === 'object') {
@@ -249,14 +244,25 @@ function buildClubMatchPayload(item: MatchHistoryItem, deviceId: string) {
       .forEach((k) => {
         if (item.playerHeatmaps?.[k]) hms[k] = sanitizeForFirestore(item.playerHeatmaps[k]);
       });
-    payload.playerHeatmaps = hms;
+    fields.playerHeatmaps = hms;
   }
 
   if (Array.isArray(item.scoreWormSeries) && item.scoreWormSeries.length > 0) {
-    payload.scoreWormSeries = sanitizeForFirestore(item.scoreWormSeries.slice(0, 16));
+    fields.scoreWormSeries = sanitizeForFirestore(item.scoreWormSeries.slice(0, 16));
   }
 
-  return payload;
+  return fields;
+}
+
+function buildClubMatchPayload(item: MatchHistoryItem, deviceId: string) {
+  const id = sanitizeId(item.id, 80);
+  return {
+    id,
+    mode: item.mode,
+    ...buildClubMatchEditableFields(item),
+    recordedByUid: sanitizeId(deviceId, 128),
+    createdAt: serverTimestamp(),
+  };
 }
 
 function buildClubPracticePayload(session: PracticeSessionRecord, deviceId: string) {
@@ -650,6 +656,22 @@ export async function uploadClubMatch(
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateClubMatch(
+  clubId: string,
+  matchItem: MatchHistoryItem
+): Promise<void> {
+  const mid = sanitizeId(matchItem.id, 80);
+  const path = `clubs/${clubId}/matches/${mid}`;
+  try {
+    await updateDoc(doc(db, 'clubs', clubId, 'matches', mid), {
+      ...buildClubMatchEditableFields({ ...matchItem, id: mid }),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

@@ -78,7 +78,10 @@ const LiveKeypadGate: React.FC<{
   );
 };
 
-const CricketMark: React.FC<{ count: number; dense?: boolean }> = ({ count, dense = false }) => {
+const NUMBERS_1_TO_20 = Array.from({ length: 20 }, (_, i) => i + 1);
+const NUMBERS_1_TO_18 = Array.from({ length: 18 }, (_, i) => i + 1);
+
+const CricketMark: React.FC<{ count: number; dense?: boolean }> = React.memo(({ count, dense = false }) => {
   if (count === 0) return <span className="text-zinc-700 font-bold text-sm leading-none">·</span>;
   if (count === 1) {
     return (
@@ -127,9 +130,9 @@ const CricketMark: React.FC<{ count: number; dense?: boolean }> = ({ count, dens
       <line x1="8" y1="8" x2="16" y2="16" strokeLinecap="round" />
     </motion.svg>
   );
-};
+});
 
-const DartSlotRow: React.FC<{ slots: Array<string | undefined>; compact?: boolean }> = ({
+const DartSlotRow: React.FC<{ slots: Array<string | undefined>; compact?: boolean }> = React.memo(({
   slots,
   compact = false,
 }) => (
@@ -165,9 +168,9 @@ const DartSlotRow: React.FC<{ slots: Array<string | undefined>; compact?: boolea
       ))}
     </div>
   </div>
-);
+));
 
-const RoundProgressBar: React.FC<{ current: number; max: number }> = ({ current, max }) => {
+const RoundProgressBar: React.FC<{ current: number; max: number }> = React.memo(({ current, max }) => {
   const pct = max > 0 ? Math.max(0, Math.min(100, (current / max) * 100)) : 0;
   return (
     <div className="w-full h-[3.5px] rounded-full bg-white/[0.08] overflow-hidden" aria-hidden="true">
@@ -179,7 +182,7 @@ const RoundProgressBar: React.FC<{ current: number; max: number }> = ({ current,
       />
     </div>
   );
-};
+});
 
 const MultiplierRow: React.FC<{
   mult: 1 | 2 | 3;
@@ -187,7 +190,7 @@ const MultiplierRow: React.FC<{
   onUndo?: () => void;
   undoDisabled?: boolean;
   compact?: boolean;
-}> = ({ mult, onSetMult, onUndo, undoDisabled, compact = false }) => (
+}> = React.memo(({ mult, onSetMult, onUndo, undoDisabled, compact = false }) => (
   <div className={`grid ${onUndo ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5`}>
     <motion.button
       type="button"
@@ -244,7 +247,7 @@ const MultiplierRow: React.FC<{
       </motion.button>
     )}
   </div>
-);
+));
 
 const TURN_SPRING = { type: 'spring' as const, stiffness: 260, damping: 26, mass: 0.85 };
 const GLIDE_ZIP_SPRING = { type: 'spring' as const, stiffness: 320, damping: 28, mass: 0.72 };
@@ -257,7 +260,7 @@ interface GlidingTurnOverlayProps {
   lowPower?: boolean;
 }
 
-const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
+const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = React.memo(({
   containerRef,
   turnKey,
   tone = 'accent',
@@ -426,7 +429,7 @@ const GlidingTurnOverlay: React.FC<GlidingTurnOverlayProps> = ({
       </motion.div>
     </motion.div>
   );
-};
+});
 
 /** Computes balanced flex basis so multi-player roster rows never leave orphan holes */
 function getRosterBasisClass(count: number): string {
@@ -478,7 +481,7 @@ function getAdaptiveCardScale(count: number) {
   };
 }
 
-export const MatchView: React.FC<MatchViewProps> = ({
+export const MatchView: React.FC<MatchViewProps> = React.memo(({
   match,
   shakeKey,
   compact = false,
@@ -1087,7 +1090,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             />
           </div>
           <div className="flex-1 min-h-0 grid grid-cols-5 auto-rows-fr gap-1.5">
-            {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => {
+            {NUMBERS_1_TO_20.map((num) => {
               const armedScore = m.multiplier > 1 ? num * m.multiplier : null;
               return (
                 <motion.button
@@ -1565,7 +1568,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
               >
                 <div className="p-2 overflow-x-auto no-scrollbar">
               <div className="flex gap-1 min-w-max">
-                {Array.from({ length: isPlayoff1920 ? 20 : 18 }, (_, i) => i + 1).map((hNum) => {
+                {(isPlayoff1920 ? NUMBERS_1_TO_20 : NUMBERS_1_TO_18).map((hNum) => {
                   const val = activePlayer.holes[hNum - 1];
                   const isCurr = !isSuddenDeath && hNum === hole;
                   return (
@@ -1992,7 +1995,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             />
           </div>
           <div className="flex-1 min-h-0 grid grid-cols-5 auto-rows-fr gap-1.5">
-            {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => {
+            {NUMBERS_1_TO_20.map((num) => {
               const owner = m.players.find((pl) => pl.targetNum === num && pl.lives > 0);
               return (
                 <motion.button
@@ -2711,7 +2714,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
           {isAnyDouble || isAnyTriple ? (
             <div className="flex-1 min-h-0 flex flex-col gap-1.5">
               <div className="flex-1 min-h-0 grid grid-cols-5 auto-rows-fr gap-1.5">
-                {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => (
+                {NUMBERS_1_TO_20.map((num) => (
                   <motion.button
                     key={num}
                     type="button"
@@ -2979,4 +2982,4 @@ export const MatchView: React.FC<MatchViewProps> = ({
       </LiveKeypadGate>
     </div>
   );
-};
+});

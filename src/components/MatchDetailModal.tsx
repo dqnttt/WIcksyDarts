@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trash2 } from 'lucide-react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { getCamdenPlayerTier, isCamdenClassicMatch } from '../camden';
 import { isHeatmapMode } from '../constants';
 import { formatGolfRel } from '../engine';
@@ -12,6 +12,8 @@ interface MatchDetailModalProps {
   match: MatchHistoryItem | null;
   players: PlayerProfile[];
   onClose: () => void;
+  canEdit?: (item: MatchHistoryItem) => boolean;
+  onEdit?: (item: MatchHistoryItem) => void;
   canDelete?: (item: MatchHistoryItem) => boolean;
   onDelete?: (item: MatchHistoryItem) => void;
 }
@@ -461,6 +463,8 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
   match,
   players,
   onClose,
+  canEdit,
+  onEdit,
   canDelete,
   onDelete,
 }) => (
@@ -670,10 +674,20 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                 onClose();
                 onDelete(target);
               }}
-              className="px-4 py-3 rounded-xl bg-rose-950/50 border border-rose-800/50 text-rose-300 font-bold text-sm min-h-[46px] inline-flex items-center justify-center gap-1.5"
+              className="px-3.5 py-3 rounded-xl bg-rose-950/50 border border-rose-800/50 text-rose-300 font-bold text-sm min-h-[46px] inline-flex items-center justify-center gap-1.5"
             >
               <Trash2 className="w-4 h-4" />
               Delete
+            </button>
+          )}
+          {onEdit && (!canEdit || canEdit(match)) && (
+            <button
+              type="button"
+              onClick={() => onEdit(match)}
+              className="px-3.5 py-3 rounded-xl accent-soft border text-white font-bold text-sm min-h-[46px] inline-flex items-center justify-center gap-1.5"
+            >
+              <Pencil className="w-4 h-4" />
+              Edit
             </button>
           )}
           <button

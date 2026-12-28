@@ -91,7 +91,7 @@ service cloud.firestore {
           'id', 'timestamp', 'mode', 'variant', 'subMode', 'title',
           'winnerId', 'winnerName', 'participantIds', 'scoreboard',
           'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
-          'summary', 'date', 'hasCpu', 'recordedByUid', 'createdAt'
+          'summary', 'date', 'hasCpu', 'recordedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_-]+$') &&
         data.timestamp is number &&
@@ -110,7 +110,8 @@ service cloud.firestore {
         data.date is string && data.date.size() >= 1 && data.date.size() <= 60 &&
         (!('hasCpu' in data) || data.hasCpu is bool) &&
         data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 && data.recordedByUid.matches('^[a-zA-Z0-9_-]+$') &&
-        data.createdAt is timestamp;
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidClubPracticeSession(data) {
@@ -291,7 +292,21 @@ service cloud.firestore {
           incoming().id == matchId &&
           incoming().createdAt == request.time &&
           existsAfter(/databases/$(database)/documents/clubs/$(clubId));
-        allow update: if false;
+        allow update: if isValidClubCode(clubId) &&
+          isValidId(matchId) &&
+          isValidClubMatch(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().mode == existing().mode &&
+          incoming().recordedByUid == existing().recordedByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'timestamp', 'variant', 'subMode', 'title',
+            'winnerId', 'winnerName', 'participantIds', 'scoreboard',
+            'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
+            'summary', 'date', 'hasCpu', 'updatedAt'
+          ]) &&
+          clubExists(clubId);
         allow delete: if isValidClubCode(clubId) &&
           isValidId(matchId) &&
           clubExists(clubId);
