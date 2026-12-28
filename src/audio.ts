@@ -124,6 +124,25 @@ class SoundEngine {
     return this.ctx;
   }
 
+  isAudioSuspended(): boolean {
+    if (typeof window === 'undefined') return false;
+    if (!this.ctx) return true;
+    return this.ctx.state === 'suspended';
+  }
+
+  async unlockAudio(): Promise<boolean> {
+    try {
+      const ctx = this.getAudioContext();
+      if (!ctx) return false;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      return ctx.state === 'running';
+    } catch {
+      return false;
+    }
+  }
+
   private ensureContext(): AudioContext | null {
     return this.getAudioContext();
   }

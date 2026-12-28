@@ -22,7 +22,8 @@ interface PracticeStatsPanelProps {
 type RangeKey = 10 | 25 | 'all';
 type ScoringFilter = 'all' | ScoringDrillId;
 type DoublesVariant = 'all' | 'std' | 'bull';
-type MetricKey = 'dc_darts' | 'dc_first' | 'co_pct' | 'co_streak' | 'sc_3da' | 'sc_acc';
+type CheckoutFilter = 'all' | '121' | 'catch40';
+type MetricKey = 'dc_darts' | 'dc_first' | 'co_pct' | 'co_streak' | 'co_peak' | 'co_c40' | 'sc_3da' | 'sc_acc';
 
 interface PointItem {
   session: PracticeSessionRecord;
@@ -50,6 +51,7 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
   const [mode, setMode] = useState<PracticeKind>('doubles_clock');
   const [range, setRange] = useState<RangeKey>(10);
   const [doublesVariant, setDoublesVariant] = useState<DoublesVariant>('all');
+  const [checkoutFilter, setCheckoutFilter] = useState<CheckoutFilter>('all');
   const [scoringFilter, setScoringFilter] = useState<ScoringFilter>('all');
   const [metric, setMetric] = useState<MetricKey>('dc_darts');
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
@@ -75,8 +77,15 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
     setMode(next);
     setActiveIdx(null);
     if (next === 'doubles_clock') setMetric('dc_darts');
-    else if (next === 'checkout') setMetric('co_pct');
-    else setMetric('sc_3da');
+    else if (next === 'checkout') {
+      setMetric(
+        checkoutFilter === '121'
+          ? 'co_peak'
+          : checkoutFilter === 'catch40'
+            ? 'co_c40'
+            : 'co_pct'
+      );
+    } else setMetric('sc_3da');
   };
 
   // All matching sessions in chronological order (oldest -> newest)
@@ -90,13 +99,19 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
         if (doublesVariant === 'bull' && !incBull) return false;
         if (doublesVariant === 'std' && incBull) return false;
       }
+      if (mode === 'checkout' && checkoutFilter !== 'all') {
+        const is121Run = s.details?.drillMode === '121' || typeof s.details?.peakTarget === 'number';
+        const isC40Run = s.details?.drillMode === 'catch40' || typeof s.details?.catch40Score === 'number';
+        if (checkoutFilter === '121' && !is121Run) return false;
+        if (checkoutFilter === 'catch40' && !isC40Run) return false;
+      }
       if (mode === 'scoring' && scoringFilter !== 'all') {
         const matched = matchScoringDrillPresetByTitle(s.title);
         if (!matched || matched.id !== scoringFilter) return false;
       }
       return true;
     });
-  }, [practiceSessions, effectivePlayerId, mode, doublesVariant, scoringFilter]);
+  }, [practiceSessions, effectivePlayerId, mode, doublesVariant, checkoutFilter, scoringFilter]);
 
   const scopedSessions = useMemo(
     () => (range === 'all' ? matchingSessions : matchingSessions.slice(-range)),
@@ -112,6 +127,18 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
       ];
     }
     if (mode === 'checkout') {
+      if (checkoutFilter === '121') {
+        return [
+          { id: 'co_peak', label: 'Peak Target', higherBetter: true, unit: '' },
+          { id: 'co_pct', label: 'Checkout %', higherBetter: true, unit: '%' },
+        ];
+      }
+      if (checkoutFilter === 'catch40') {
+        return [
+          { id: 'co_c40', label: 'Catch 40 Pts', higherBetter: true, unit: '' },
+          { id: 'co_pct', label: 'Clear %', higherBetter: true, unit: '%' },
+        ];
+      }
       return [
         { id: 'co_pct', label: 'Checkout %', higherBetter: true, unit: '%' },
         { id: 'co_streak', label: 'Best Streak', higherBetter: true, unit: '' },
@@ -121,7 +148,7 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
       { id: 'sc_3da', label: '3-Dart Avg', higherBetter: true, unit: '' },
       { id: 'sc_acc', label: 'Accuracy %', higherBetter: true, unit: '%' },
     ];
-  }, [mode]);
+  }, [mode, checkoutFilter]);
 
   const metricMeta = metricOptions.find((m) => m.id === metric) || metricOptions[0];
 
@@ -146,6 +173,22 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
           label: `${s.title} · ${s.playerName}`,
           value: d.firstDartHits,
           fmt: `${d.firstDartHits}`,
+        });
+      } else if (metricMeta.id === 'co_peak' && typeof d.peakTarget === 'number') {
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `${s.title} · ${s.playerName}`,
+          value: d.peakTarget,
+          fmt: `${d.peakTarget}`,
+        });
+      } else if (metricMeta.id === 'co_c40' && typeof d.catch40Score === 'number') {
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `${s.title} · ${s.playerName}`,
+          value: d.catch40Score,
+          fmt: `${d.catch40Score}/120`,
         });
       } else if (
         metricMeta.id === 'co_pct' &&
@@ -444,6 +487,35 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
                 }}
                 className={`py-1.5 rounded-lg border text-[11px] font-bold min-h-[34px] transition-colors ${
                   doublesVariant === opt.id
+                    ? 'accent-soft accent-text border-current/40'
+                    : 'surface-inset text-zinc-400'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {mode === 'checkout' && (
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'All Checkouts', nextMetric: 'co_pct' as MetricKey },
+                { id: '121', label: '121 Ladder', nextMetric: 'co_peak' as MetricKey },
+                { id: 'catch40', label: 'Catch 40', nextMetric: 'co_c40' as MetricKey },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setCheckoutFilter(opt.id);
+                  setMetric(opt.nextMetric);
+                  setActiveIdx(null);
+                }}
+                className={`py-1.5 rounded-lg border text-[11px] font-bold min-h-[34px] transition-colors ${
+                  checkoutFilter === opt.id
                     ? 'accent-soft accent-text border-current/40'
                     : 'surface-inset text-zinc-400'
                 }`}

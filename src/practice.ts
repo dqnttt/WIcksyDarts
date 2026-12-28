@@ -5,7 +5,7 @@ import { createEmptyHitMap } from './storage';
 import type { HitMap, PreferredDouble } from './types';
 
 export type PracticeKind = 'checkout' | 'doubles_clock' | 'scoring';
-export type CheckoutRangeId = '41-100' | '101-170' | 'all' | 'custom';
+export type CheckoutRangeId = '41-100' | '101-170' | 'all' | 'custom' | '121' | 'catch40';
 export type ScoringDrillId =
   | '100at20'
   | '50at19'
@@ -35,16 +35,21 @@ export interface PracticeCheckoutAttemptLog {
   hit: boolean;
   darts: number;
   labels: string[];
+  points?: number;
 }
 
 export interface PracticeSessionDetails {
   dartsThrown: number;
   totalPoints?: number;
   // Checkout stats
+  drillMode?: CheckoutRangeId;
   attempts?: number;
   hits?: number;
   bestStreak?: number;
   highestOut?: number;
+  peakTarget?: number;
+  catch40Score?: number;
+  catch40Cleared?: number;
   avgDartsPerOut?: string;
   busts?: number;
   completedTargets?: PracticeCheckoutAttemptLog[];
@@ -91,6 +96,8 @@ export interface PracticeSessionRecord {
 export interface PlayerPracticeBests {
   bestCheckoutStreak: number;
   highestCheckoutHit: number;
+  best121Peak: number;
+  bestCatch40Score: number;
   bestDoublesClockDarts: number | null; // D1-D20 (lower is better)
   bestDoublesClockBullDarts: number | null; // D1-D20 + Bull (lower is better)
   bestScoring3DA: Partial<Record<ScoringDrillId, number>>;
@@ -109,6 +116,9 @@ export interface CheckoutPracticeSnapshot {
   streak: number;
   bestStreak: number;
   highestOut: number;
+  peakTarget?: number;
+  catch40Score?: number;
+  finished?: boolean;
   totalDartsOnHits: number;
   totalDarts: number;
   busts: number;
@@ -188,6 +198,8 @@ export const ACTIVE_PRACTICE_STORAGE_KEY = 'wicksy_active_practice_v1';
 
 export function getPracticeConfigLabel(config: ActivePracticeConfig): string {
   if (config.kind === 'checkout') {
+    if (config.checkoutRange === '121') return '121 Checkout Ladder';
+    if (config.checkoutRange === 'catch40') return 'Catch 40 (61–100)';
     return `Checkout Practice (${
       config.checkoutRange === 'custom' ? config.checkoutCustomTarget : config.checkoutRange
     })`;
@@ -206,7 +218,31 @@ export function isValidCheckoutTarget(score: number): boolean {
   return !BOGEY_CHECKOUTS.has(score);
 }
 
+export function step121Target(current: number, hit: boolean): number {
+  if (hit) {
+    let next = current + 1;
+    while (next <= 170 && BOGEY_CHECKOUTS.has(next)) {
+      next += 1;
+    }
+    return next > 170 ? 170 : next;
+  }
+  let next = current - 1;
+  while (next > 121 && BOGEY_CHECKOUTS.has(next)) {
+    next -= 1;
+  }
+  return Math.max(121, next);
+}
+
+export function getCatch40Points(darts: number, hit: boolean): number {
+  if (!hit) return 0;
+  if (darts <= 2) return 3;
+  if (darts === 3) return 2;
+  return 1;
+}
+
 export function pickRandomCheckoutTarget(range: CheckoutRangeId, prev?: number): number {
+  if (range === '121') return 121;
+  if (range === 'catch40') return 61;
   let min = 41;
   let max = 170;
   if (range === '41-100') {
@@ -362,6 +398,8 @@ export function createEmptyPracticeBests(): PlayerPracticeBests {
   return {
     bestCheckoutStreak: 0,
     highestCheckoutHit: 0,
+    best121Peak: 0,
+    bestCatch40Score: 0,
     bestDoublesClockDarts: null,
     bestDoublesClockBullDarts: null,
     bestScoring3DA: {},
@@ -390,6 +428,12 @@ export function computePracticeBestsFromSessions(
         }
         if (typeof d.highestOut === 'number' && d.highestOut > existing.highestCheckoutHit) {
           existing.highestCheckoutHit = d.highestOut;
+        }
+        if (typeof d.peakTarget === 'number' && d.peakTarget > existing.best121Peak) {
+          existing.best121Peak = d.peakTarget;
+        }
+        if (typeof d.catch40Score === 'number' && d.catch40Score > existing.bestCatch40Score) {
+          existing.bestCatch40Score = d.catch40Score;
         }
       } else if (s.kind === 'doubles_clock' && d.dartsThrown > 0) {
         if (d.includeBull) {
@@ -538,6 +582,14 @@ export function recordPracticeSession(
     highestCheckoutHit: Math.max(
       existing.highestCheckoutHit || 0,
       bestPatch.highestCheckoutHit ?? 0
+    ),
+    best121Peak: Math.max(
+      existing.best121Peak || 0,
+      bestPatch.best121Peak ?? 0
+    ),
+    bestCatch40Score: Math.max(
+      existing.bestCatch40Score || 0,
+      bestPatch.bestCatch40Score ?? 0
     ),
     bestDoublesClockDarts: minPositive(
       existing.bestDoublesClockDarts,

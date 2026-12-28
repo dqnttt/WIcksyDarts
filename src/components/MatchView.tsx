@@ -33,7 +33,49 @@ interface MatchViewProps {
   onKillerDart: (num: number, forcedMult?: 1 | 2 | 3) => void;
   onExtraDart: (num: number, forcedMult?: 1 | 2 | 3) => void;
   onOpenStats?: (focusPlayerId?: string) => void;
+  liveLocked?: boolean;
+  liveTurnOwnerLabel?: string;
+  onOverrideLiveTurn?: () => void;
 }
+
+const LiveKeypadGate: React.FC<{
+  locked?: boolean;
+  ownerLabel?: string;
+  onOverride?: () => void;
+  className: string;
+  children: React.ReactNode;
+}> = ({ locked, ownerLabel, onOverride, className, children }) => {
+  if (!locked) {
+    return <div className={className}>{children}</div>;
+  }
+  return (
+    <div className={`relative ${className}`}>
+      <div className="flex-1 min-h-0 flex flex-col gap-1.5 opacity-30 pointer-events-none select-none">
+        {children}
+      </div>
+      <div className="absolute inset-0 z-30 flex items-center justify-center p-4 text-center">
+        <div className="surface-card-active rounded-2xl px-4 py-3.5 max-w-xs w-full space-y-2.5 shadow-2xl border border-white/15 backdrop-blur-xl">
+          <div className="inline-flex items-center justify-center gap-2 text-[11px] font-bold accent-text uppercase tracking-wider">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            Remote Turn
+          </div>
+          <div className="text-sm font-bold text-white leading-snug">
+            {ownerLabel || 'Another phone'} is throwing now
+          </div>
+          {onOverride && (
+            <button
+              type="button"
+              onClick={onOverride}
+              className="w-full py-2.5 px-3 rounded-xl accent-btn text-xs font-bold min-h-[40px]"
+            >
+              Score From This Phone Anyway
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const CricketMark: React.FC<{ count: number; dense?: boolean }> = ({ count, dense = false }) => {
   if (count === 0) return <span className="text-zinc-700 font-bold text-sm leading-none">·</span>;
@@ -396,6 +438,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
   onKillerDart,
   onExtraDart,
   onOpenStats,
+  liveLocked = false,
+  liveTurnOwnerLabel,
+  onOverrideLiveTurn,
 }) => {
   const [golfShowStrip, setGolfShowStrip] = React.useState(false);
   const rosterRef = React.useRef<HTMLDivElement | null>(null);
@@ -969,7 +1014,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </section>
 
         {/* Full-Height Keypad Input Area */}
-        <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className="flex-1 min-h-0 flex flex-col gap-1.5"
+        >
           <div className="shrink-0">
             <MultiplierRow
               mult={m.multiplier}
@@ -1052,7 +1102,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
               Bullseye (50)
             </motion.button>
           </div>
-        </div>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -1160,7 +1210,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </section>
 
         {/* Bottom Input Area */}
-        <div className="flex-[0.92] min-h-0 flex flex-col gap-1.5">
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className="flex-[0.92] min-h-0 flex flex-col gap-1.5"
+        >
           <div className="shrink-0">
             <MultiplierRow
               mult={m.multiplier}
@@ -1199,7 +1254,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
               Miss
             </motion.button>
           </div>
-        </div>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -1491,7 +1546,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </section>
 
         {/* Full-Height Golf Input Deck */}
-        <section className="flex-1 min-h-0 flex flex-col gap-2">
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className="flex-1 min-h-0 flex flex-col gap-2"
+        >
           <div className="shrink-0 surface-card rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <div
@@ -1607,7 +1667,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
               </motion.button>
             </div>
           )}
-        </section>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -1859,7 +1919,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </section>
 
-        <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className="flex-1 min-h-0 flex flex-col gap-1.5"
+        >
           <div className="shrink-0">
             <MultiplierRow
               mult={m.multiplier}
@@ -1902,7 +1967,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
           >
             Miss / Other Number
           </motion.button>
-        </div>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -2117,7 +2182,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </section>
 
-        <section className="flex-1 min-h-0 flex flex-col gap-2">
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className="flex-1 min-h-0 flex flex-col gap-2"
+        >
           {targetNum === 25 ? (
             <div className="flex-1 min-h-0 grid grid-cols-2 gap-2">
               <motion.button
@@ -2192,7 +2262,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
               Undo
             </motion.button>
           </div>
-        </section>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -2284,7 +2354,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </section>
 
-        <section className="flex-1 min-h-0 flex flex-col gap-2">
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className="flex-1 min-h-0 flex flex-col gap-2"
+        >
           <div className="flex-1 min-h-0 grid grid-cols-1 gap-2">
             <motion.button
               whileTap={{ scale: 0.96 }}
@@ -2314,7 +2389,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <RotateCcw className="w-4 h-4" />
             Undo
           </button>
-        </section>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -2414,7 +2489,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </section>
 
-        <section className="flex-[0.68] min-h-0 flex flex-col gap-1.5">
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className="flex-[0.68] min-h-0 flex flex-col gap-1.5"
+        >
           <div className="flex-1 min-h-0 grid grid-cols-2 auto-rows-fr gap-1.5">
             <motion.button
               type="button"
@@ -2462,7 +2542,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <RotateCcw className="w-4 h-4" />
             Undo
           </button>
-        </section>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -2567,7 +2647,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         </section>
 
-        <section className={`${isWideGrid ? 'flex-[0.98]' : 'flex-[0.68]'} min-h-0 flex flex-col gap-1.5`}>
+        <LiveKeypadGate
+          locked={liveLocked}
+          ownerLabel={liveTurnOwnerLabel}
+          onOverride={onOverrideLiveTurn}
+          className={`${isWideGrid ? 'flex-[0.98]' : 'flex-[0.68]'} min-h-0 flex flex-col gap-1.5`}
+        >
           {isAnyDouble || isAnyTriple ? (
             <div className="flex-1 min-h-0 flex flex-col gap-1.5">
               <div className="flex-1 min-h-0 grid grid-cols-5 auto-rows-fr gap-1.5">
@@ -2682,7 +2767,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <RotateCcw className="w-4 h-4" />
             Undo
           </button>
-        </section>
+        </LiveKeypadGate>
       </div>
       </LayoutGroup>
     );
@@ -2776,7 +2861,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       </section>
 
-      <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+      <LiveKeypadGate
+        locked={liveLocked}
+        ownerLabel={liveTurnOwnerLabel}
+        onOverride={onOverrideLiveTurn}
+        className="flex-1 min-h-0 flex flex-col gap-1.5"
+      >
         {!isStopperTurn && (
           <div className="shrink-0">
             <MultiplierRow
@@ -2832,7 +2922,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             Undo
           </button>
         )}
-      </div>
+      </LiveKeypadGate>
     </div>
     </LayoutGroup>
   );

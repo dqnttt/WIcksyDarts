@@ -16,41 +16,93 @@ interface BadgesModalProps {
   onClose: () => void;
 }
 
-const TIER_STYLES: Record<BadgeTier, { border: string; iconBg: string; iconColor: string; label: string }> = {
+const TIER_RANK_ORDER: Record<BadgeTier, number> = {
+  bronze: 0,
+  silver: 1,
+  gold: 2,
+  platinum: 3,
+  diamond: 4,
+};
+
+const TIER_STYLES: Record<
+  BadgeTier,
+  {
+    earnedCard: string;
+    unearnedCard: string;
+    iconBg: string;
+    unearnedIconBg: string;
+    iconColor: string;
+    unearnedIconColor: string;
+    rankText: string;
+    unearnedRankText: string;
+    progressBar: string;
+    label: string;
+  }
+> = {
   bronze: {
-    border: 'border-amber-700/50',
-    iconBg: 'bg-amber-900/40',
+    earnedCard: 'bg-gradient-to-br from-amber-700/24 via-[#1c1612]/94 to-[#141418]/96 border-amber-600/65',
+    unearnedCard: 'bg-gradient-to-br from-amber-800/12 via-[#151210]/92 to-[#101014]/96 border-amber-700/35',
+    iconBg: 'bg-amber-900/45 border border-amber-600/35',
+    unearnedIconBg: 'bg-amber-950/45 border border-amber-700/25',
     iconColor: 'text-amber-400',
+    unearnedIconColor: 'text-amber-500/75',
+    rankText: 'text-amber-300',
+    unearnedRankText: 'text-amber-400/85',
+    progressBar: 'bg-amber-500/85',
     label: 'Bronze',
   },
   silver: {
-    border: 'border-slate-400/55',
-    iconBg: 'bg-zinc-700/45',
-    iconColor: 'text-zinc-200',
+    earnedCard: 'bg-gradient-to-br from-slate-400/20 via-[#171920]/94 to-[#131419]/96 border-slate-300/60',
+    unearnedCard: 'bg-gradient-to-br from-slate-400/10 via-[#13151b]/92 to-[#101014]/96 border-slate-400/30',
+    iconBg: 'bg-slate-600/40 border border-slate-300/35',
+    unearnedIconBg: 'bg-slate-700/30 border border-slate-400/25',
+    iconColor: 'text-slate-200',
+    unearnedIconColor: 'text-slate-300/75',
+    rankText: 'text-slate-200',
+    unearnedRankText: 'text-slate-300/85',
+    progressBar: 'bg-slate-300/80',
     label: 'Silver',
   },
   gold: {
-    border: 'border-yellow-400/65',
-    iconBg: 'bg-yellow-500/20',
+    earnedCard: 'bg-gradient-to-br from-yellow-500/22 via-[#1d1a10]/94 to-[#141418]/96 border-yellow-400/65',
+    unearnedCard: 'bg-gradient-to-br from-yellow-500/10 via-[#16150f]/92 to-[#101014]/96 border-yellow-500/32',
+    iconBg: 'bg-yellow-500/22 border border-yellow-400/40',
+    unearnedIconBg: 'bg-yellow-500/10 border border-yellow-500/25',
     iconColor: 'text-yellow-300',
+    unearnedIconColor: 'text-yellow-400/75',
+    rankText: 'text-yellow-300',
+    unearnedRankText: 'text-yellow-400/85',
+    progressBar: 'bg-yellow-400/85',
     label: 'Gold',
   },
   platinum: {
-    border: 'border-violet-400/65',
-    iconBg: 'bg-violet-500/20',
+    earnedCard: 'bg-gradient-to-br from-violet-500/24 via-[#191524]/94 to-[#141419]/96 border-violet-400/65',
+    unearnedCard: 'bg-gradient-to-br from-violet-500/11 via-[#14121c]/92 to-[#101014]/96 border-violet-400/32',
+    iconBg: 'bg-violet-500/22 border border-violet-400/40',
+    unearnedIconBg: 'bg-violet-500/10 border border-violet-400/25',
     iconColor: 'text-violet-300',
+    unearnedIconColor: 'text-violet-300/75',
+    rankText: 'text-violet-300',
+    unearnedRankText: 'text-violet-300/85',
+    progressBar: 'bg-violet-400/85',
     label: 'Platinum',
   },
   diamond: {
-    border: 'border-cyan-400/65',
-    iconBg: 'bg-cyan-500/20',
+    earnedCard: 'bg-gradient-to-br from-cyan-500/24 via-[#101d22]/94 to-[#12151a]/96 border-cyan-400/65',
+    unearnedCard: 'bg-gradient-to-br from-cyan-500/11 via-[#10161a]/92 to-[#101014]/96 border-cyan-400/32',
+    iconBg: 'bg-cyan-500/22 border border-cyan-400/40',
+    unearnedIconBg: 'bg-cyan-500/10 border border-cyan-400/25',
     iconColor: 'text-cyan-300',
+    unearnedIconColor: 'text-cyan-300/75',
+    rankText: 'text-cyan-300',
+    unearnedRankText: 'text-cyan-300/85',
+    progressBar: 'bg-cyan-400/85',
     label: 'Diamond',
   },
 };
 
 function TierIcon({ tier, unlocked }: { tier: BadgeTier; unlocked: boolean }) {
-  if (!unlocked) return <Lock className="w-4 h-4 text-zinc-500" />;
+  if (!unlocked) return <Lock className="w-4 h-4" />;
   if (tier === 'diamond') return <Flame className="w-4 h-4" />;
   if (tier === 'platinum') return <Sparkles className="w-4 h-4" />;
   if (tier === 'gold') return <Trophy className="w-4 h-4" />;
@@ -69,8 +121,13 @@ export const BadgesModal: React.FC<BadgesModalProps> = ({ player, history, onClo
   const unlockedCount = badges.filter((b) => b.unlocked).length;
   const visible = useMemo(() => {
     const filtered = category === 'all' ? badges : badges.filter((b) => b.category === category);
-    // Show unlocked badges first, then closest progress
-    return [...filtered].sort((a, b) => Number(b.unlocked) - Number(a.unlocked) || b.progressPct - a.progressPct);
+    // Order by rank lowest-first (Bronze -> Diamond), then unlocked & closest progress within each rank
+    return [...filtered].sort(
+      (a, b) =>
+        TIER_RANK_ORDER[a.tier] - TIER_RANK_ORDER[b.tier] ||
+        Number(b.unlocked) - Number(a.unlocked) ||
+        b.progressPct - a.progressPct
+    );
   }, [badges, category]);
 
   return (
@@ -136,15 +193,15 @@ export const BadgesModal: React.FC<BadgesModalProps> = ({ player, history, onClo
                 <div
                   key={badge.id}
                   className={`rounded-2xl p-3 border transition-all ${
-                    badge.unlocked
-                      ? `bg-[#16161b]/90 ${style.border}`
-                      : 'bg-[#0d0d10]/55 border-white/[0.08] opacity-75'
+                    badge.unlocked ? style.earnedCard : `${style.unearnedCard} opacity-85`
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <div
                       className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                        badge.unlocked ? `${style.iconBg} ${style.iconColor}` : 'bg-[#16161b]'
+                        badge.unlocked
+                          ? `${style.iconBg} ${style.iconColor}`
+                          : `${style.unearnedIconBg} ${style.unearnedIconColor}`
                       }`}
                     >
                       <TierIcon tier={badge.tier} unlocked={badge.unlocked} />
@@ -153,21 +210,23 @@ export const BadgesModal: React.FC<BadgesModalProps> = ({ player, history, onClo
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-white truncate">{badge.title}</span>
                         {badge.unlocked ? (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-300 shrink-0">
-                            <Check className="w-3 h-3" />
+                          <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 ${style.rankText}`}>
+                            <Check className="w-3 h-3 text-emerald-300" />
                             {style.label}
                           </span>
                         ) : (
-                          <span className="text-[10px] font-semibold text-zinc-400 tabular-nums shrink-0">
-                            {badge.progressText}
+                          <span className="inline-flex items-center gap-1.5 text-[10px] shrink-0 tabular-nums">
+                            <span className={`font-bold ${style.unearnedRankText}`}>{style.label}</span>
+                            <span className="text-zinc-600" aria-hidden="true">·</span>
+                            <span className="font-semibold text-zinc-400">{badge.progressText}</span>
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">{badge.description}</p>
+                      <p className="text-[11px] text-zinc-300/90 mt-0.5">{badge.description}</p>
                       {!badge.unlocked && (
-                        <div className="h-1.5 rounded-full bg-[#22222a] overflow-hidden mt-2">
+                        <div className="h-1.5 rounded-full bg-[#22222a]/85 overflow-hidden mt-2">
                           <div
-                            className="h-full rounded-full accent-bg transition-all duration-300"
+                            className={`h-full rounded-full ${style.progressBar} transition-all duration-300`}
                             style={{ width: `${badge.progressPct}%` }}
                           />
                         </div>

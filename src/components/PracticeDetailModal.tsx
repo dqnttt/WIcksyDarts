@@ -137,6 +137,43 @@ export const PracticeDetailModal: React.FC<PracticeDetailModalProps> = ({
         {/* CHECKOUT PRACTICE BREAKDOWN */}
         {session.kind === 'checkout' && d && (
           <div className="space-y-3">
+            {(typeof d.peakTarget === 'number' || typeof d.catch40Score === 'number') && (
+              <div className="surface-inset rounded-2xl p-3.5 grid grid-cols-2 gap-2.5 text-center tabular-nums">
+                {typeof d.peakTarget === 'number' && (
+                  <>
+                    <div>
+                      <div className="text-[10px] text-zinc-400">Peak Target</div>
+                      <div className="font-mono-stat text-xl font-black text-amber-300 mt-0.5">
+                        {d.peakTarget}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-zinc-400">Climb</div>
+                      <div className="font-mono-stat text-xl font-black accent-text mt-0.5">
+                        +{Math.max(0, d.peakTarget - 121)}
+                      </div>
+                    </div>
+                  </>
+                )}
+                {typeof d.catch40Score === 'number' && (
+                  <>
+                    <div>
+                      <div className="text-[10px] text-zinc-400">Catch 40 Score</div>
+                      <div className="font-mono-stat text-xl font-black text-amber-300 mt-0.5">
+                        {d.catch40Score}/120
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-zinc-400">Targets Cleared</div>
+                      <div className="font-mono-stat text-xl font-black accent-text mt-0.5">
+                        {d.catch40Cleared ?? d.hits ?? 0}/40
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="surface-inset rounded-2xl p-3.5 grid grid-cols-3 gap-2.5 text-center tabular-nums">
               <div>
                 <div className="text-[10px] text-zinc-400">Outs Hit</div>
@@ -205,10 +242,20 @@ export const PracticeDetailModal: React.FC<PracticeDetailModalProps> = ({
                       </div>
                       <span
                         className={`font-mono-stat text-[11px] font-bold shrink-0 ${
-                          att.hit ? 'accent-text' : 'text-rose-400'
+                          att.hit
+                            ? att.points === 3
+                              ? 'text-amber-300'
+                              : 'accent-text'
+                            : 'text-rose-400'
                         }`}
                       >
-                        {att.hit ? `Out (${att.darts}d)` : 'Miss'}
+                        {typeof att.points === 'number'
+                          ? att.hit
+                            ? `+${att.points}pt (${att.darts}d)`
+                            : '0pt'
+                          : att.hit
+                            ? `Out (${att.darts}d)`
+                            : 'Miss'}
                       </span>
                     </div>
                   ))}

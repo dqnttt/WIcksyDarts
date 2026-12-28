@@ -6,14 +6,17 @@ import {
   Crown,
   Play,
   Plus,
+  Radio,
   Shuffle,
   SlidersHorizontal,
   Target,
   Trash2,
   Trophy,
+  Tv,
   Users,
   Volume2,
   VolumeX,
+  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -69,6 +72,12 @@ interface PlayViewProps {
   soundEnabled: boolean;
   showTournamentBracket?: boolean;
   onToggleSound: () => void;
+  hostLiveEnabled?: boolean;
+  onToggleHostLive?: () => void;
+  onOpenLiveModal?: () => void;
+  onOpenWatchTv?: () => void;
+  activeClubName?: string | null;
+  liveRoomCode?: string | null;
 }
 
 const PRIMARY_MODES: Array<{ id: GameMode; label: string; desc: string }> = [
@@ -115,6 +124,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
   soundEnabled,
   showTournamentBracket = true,
   onToggleSound,
+  hostLiveEnabled = false,
+  onToggleHostLive,
+  onOpenLiveModal,
+  onOpenWatchTv,
+  activeClubName,
+  liveRoomCode,
 }) => {
   const [handicapsOpen, setHandicapsOpen] = React.useState(false);
   const isCamdenActive = setup.mode === 'x01' && Boolean(setup.camdenClassic);
@@ -528,26 +543,88 @@ export const PlayView: React.FC<PlayViewProps> = ({
       )}
 
       {/* Primary Launch Deck (thumb-friendly prominent action) */}
-      <div className={showTournamentBracket ? 'grid grid-cols-3 gap-2' : 'flex'}>
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.97 }}
-          onClick={onStartMatch}
-          className={`${showTournamentBracket ? 'col-span-2' : 'w-full'} px-2.5 py-3.5 rounded-xl accent-btn font-display text-[clamp(21px,6.4vw,28px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-2 whitespace-nowrap`}
-        >
-          <Play className="w-5 h-5 fill-current shrink-0" />
-          Start Match
-        </motion.button>
-        {showTournamentBracket && (
+      <div className="space-y-2">
+        <div className={showTournamentBracket ? 'grid grid-cols-3 gap-2' : 'flex'}>
           <motion.button
             type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={onStartTournament}
-            className="px-2 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-display text-[clamp(17px,5vw,22px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+            whileTap={{ scale: 0.97 }}
+            onClick={onStartMatch}
+            className={`${showTournamentBracket ? 'col-span-2' : 'w-full'} px-2.5 py-3.5 rounded-xl accent-btn font-display text-[clamp(21px,6.4vw,28px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-2 whitespace-nowrap`}
           >
-            <Trophy className="w-4 h-4 shrink-0" />
-            Bracket
+            <Play className="w-5 h-5 fill-current shrink-0" />
+            Start Match
           </motion.button>
+          {showTournamentBracket && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={onStartTournament}
+              className="px-2 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-display text-[clamp(17px,5vw,22px)] font-black uppercase tracking-tight leading-none min-h-[56px] min-w-0 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Trophy className="w-4 h-4 shrink-0" />
+              Bracket
+            </motion.button>
+          )}
+        </div>
+
+        {(onOpenLiveModal || onOpenWatchTv || onToggleHostLive) && (
+          <div className="space-y-1.5">
+            {onToggleHostLive && (
+              <button
+                type="button"
+                onClick={onToggleHostLive}
+                className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors min-h-[40px] ${
+                  hostLiveEnabled
+                    ? 'accent-soft border-current/45 text-white'
+                    : 'surface-inset text-zinc-300'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 font-bold min-w-0">
+                  <Radio className={`w-3.5 h-3.5 shrink-0 ${hostLiveEnabled ? 'accent-text' : 'text-zinc-400'}`} />
+                  <span className="truncate">Host Multi-Phone Live Room on Start</span>
+                </span>
+                <span
+                  className={`font-mono-stat text-[11px] font-black uppercase shrink-0 ${
+                    hostLiveEnabled ? 'accent-text' : 'text-zinc-500'
+                  }`}
+                >
+                  {hostLiveEnabled ? 'On' : 'Off'}
+                </span>
+              </button>
+            )}
+            {(onOpenLiveModal || onOpenWatchTv) && (
+              <div className="grid grid-cols-2 gap-2">
+                {onOpenLiveModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenLiveModal}
+                    className={`px-3 py-2.5 rounded-xl border text-xs font-bold min-h-[42px] inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      liveRoomCode
+                        ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                        : 'surface-card text-zinc-200 hover:text-white'
+                    }`}
+                  >
+                    <Wifi className={`w-3.5 h-3.5 shrink-0 ${liveRoomCode ? 'text-emerald-400' : 'accent-text'}`} />
+                    <span className="truncate">
+                      {liveRoomCode ? `Live · ${liveRoomCode}` : 'Join Live Match'}
+                    </span>
+                  </button>
+                )}
+                {onOpenWatchTv && (
+                  <button
+                    type="button"
+                    onClick={onOpenWatchTv}
+                    className="px-3 py-2.5 rounded-xl border surface-card text-xs font-bold text-zinc-200 hover:text-white min-h-[42px] inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Tv className="w-3.5 h-3.5 accent-text shrink-0" />
+                    <span className="truncate">
+                      {activeClubName ? 'Watch Club TV' : 'Watch TV Screen'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         )}
       </div>
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Check,
@@ -9,30 +9,46 @@ import {
   Monitor,
   Skull,
   Trophy,
+  Tv,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { SoundFX, VoiceCaller } from '../audio';
 import { getSmartCheckout } from '../checkouts';
 import { ALL_MODE_META } from '../constants';
 import { formatGolfRel, getActiveThrowerName, getGolfActivePlayers } from '../engine';
+import { getClubTvRoomCode, normalizeRoomCode } from '../liveRooms';
 import type {
   CricketMatchState,
   ExtraMatchState,
   GolfMatchState,
   KillerMatchState,
   MatchState,
+  TvCelebrationPayload,
+  TvDartEventPayload,
   X01MatchState,
 } from '../types';
+import { CelebrationBurst, CelebrationOverlay } from './CelebrationOverlay';
 import { ScoreWormChart } from './ScoreWormChart';
 
 interface TvScoreboardViewProps {
   match: MatchState | null;
   label?: string;
   recentWinner?: { name: string; color: string; summary: string; mode: string } | null;
+  celebration?: TvCelebrationPayload | null;
+  dartEvent?: TvDartEventPayload | null;
   standalone?: boolean;
+  watchMode?: 'preview' | 'remote' | 'standalone';
   onExit?: () => void;
   castUrl?: string;
   roomCode?: string;
+  clubId?: string | null;
+  clubName?: string | null;
+  viewersCount?: number;
+  onChangeRoomCode?: (nextCode: string | null) => void;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }
 
 const TvCricketMark: React.FC<{ count: number }> = ({ count }) => {
@@ -83,13 +99,145 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
   match,
   label,
   recentWinner,
+  celebration,
+  dartEvent,
   standalone = false,
+  watchMode,
   onExit,
   castUrl,
   roomCode,
+  clubId,
+  clubName,
+  viewersCount = 0,
+  onChangeRoomCode,
+  onNotify,
 }) => {
+  const effectiveWatchMode: 'preview' | 'remote' | 'standalone' =
+    watchMode ?? (standalone ? 'standalone' : 'preview');
+  const isRemotePlayback = effectiveWatchMode === 'standalone' || effectiveWatchMode === 'remote';
+
   const [copied, setCopied] = useState(false);
   const [isFs, setIsFs] = useState(false);
+  const [activeBurst, setActiveBurst] = useState<CelebrationBurst | null>(null);
+  const [roomInput, setRoomInput] = useState('');
+  const [roomSwitcherOpen, setRoomSwitcherOpen] = useState(false);
+  const [tvSoundEnabled, setTvSoundEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('wicksy_tv_sound');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [audioSuspended, setAudioSuspended] = useState<boolean>(() => SoundFX.isAudioSuspended());
+
+  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCelebrationIdRef = useRef<number>(0);
+  const lastDartEventIdRef = useRef<number>(0);
+
+  // Sync TV sound setting cleanly without clobbering user's Play preferences on unmount
+  useEffect(() => {
+    if (!isRemotePlayback) return;
+    const prevSound = SoundFX.enabled;
+    const prevVoice = VoiceCaller.enabled;
+    SoundFX.enabled = tvSoundEnabled;
+    VoiceCaller.enabled = tvSoundEnabled;
+    if (!tvSoundEnabled) {
+      VoiceCaller.clear();
+    }
+    return () => {
+      SoundFX.enabled = prevSound;
+      VoiceCaller.enabled = prevVoice;
+    };
+  }, [isRemotePlayback, tvSoundEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+    };
+  }, []);
+
+  // Trigger CelebrationOverlay popup when fresh celebration arrives on TV
+  useEffect(() => {
+    if (!celebration || !celebration.id) return;
+    if (celebration.id === lastCelebrationIdRef.current) return;
+    lastCelebrationIdRef.current = celebration.id;
+    if (typeof celebration.timestamp === 'number' && Date.now() - celebration.timestamp > 12_000) {
+      return;
+    }
+    setActiveBurst({
+      id: celebration.id,
+      headline: celebration.headline,
+      subtitle: celebration.subtitle,
+      tone: celebration.tone,
+    });
+    if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+    burstTimerRef.current = setTimeout(() => setActiveBurst(null), 1650);
+  }, [celebration]);
+
+  // Play SFX + British announcer VoiceCaller once per fresh remote dartEvent
+  useEffect(() => {
+    if (!isRemotePlayback || !tvSoundEnabled) return;
+    if (!dartEvent || !dartEvent.id) return;
+    if (dartEvent.id === lastDartEventIdRef.current) return;
+    lastDartEventIdRef.current = dartEvent.id;
+    if (typeof dartEvent.timestamp === 'number' && Date.now() - dartEvent.timestamp > 12_000) {
+      return;
+    }
+
+    if (dartEvent.sfx === 'max180') SoundFX.max180();
+    else if (dartEvent.sfx === 'win') SoundFX.win();
+    else if (dartEvent.sfx === 'bust') SoundFX.bust();
+    else if (dartEvent.sfx === 'holeInOne') SoundFX.holeInOne();
+    else if (dartEvent.sfx === 'birdie') SoundFX.birdie();
+    else if (dartEvent.sfx === 'par') SoundFX.par();
+    else if (dartEvent.sfx === 'bogey') SoundFX.bogey();
+    else if (dartEvent.dartImpact) SoundFX.dartThud(dartEvent.dartImpact);
+
+    if (
+      dartEvent.cheer &&
+      dartEvent.sfx !== 'max180' &&
+      dartEvent.sfx !== 'win' &&
+      dartEvent.sfx !== 'holeInOne'
+    ) {
+      SoundFX.crowdCheer(dartEvent.cheer);
+    }
+
+    if (typeof dartEvent.scoreVal === 'number') {
+      VoiceCaller.announceScore(dartEvent.scoreVal);
+    } else if (dartEvent.voiceText) {
+      VoiceCaller.announceCallout(
+        dartEvent.voiceText,
+        dartEvent.voicePriority || 'normal',
+        dartEvent.voiceClipKey
+      );
+    }
+  }, [isRemotePlayback, tvSoundEnabled, dartEvent]);
+
+  const handleUnlockAudio = async () => {
+    const running = await SoundFX.unlockAudio();
+    if (running) {
+      setAudioSuspended(false);
+    }
+  };
+
+  const toggleTvSound = async () => {
+    const next = !tvSoundEnabled;
+    setTvSoundEnabled(next);
+    try {
+      window.localStorage.setItem('wicksy_tv_sound', String(next));
+    } catch {
+      // ignore storage failure
+    }
+    if (next) {
+      SoundFX.enabled = true;
+      VoiceCaller.enabled = true;
+      await handleUnlockAudio();
+      SoundFX.tap();
+    } else {
+      VoiceCaller.clear();
+    }
+  };
 
   const resolvedCastUrl =
     castUrl ??
@@ -121,6 +269,23 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
     }
   };
 
+  const handleSubmitRoomCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onChangeRoomCode) return;
+    const clean = normalizeRoomCode(roomInput);
+    if (clean.length < 4) {
+      onNotify?.('Enter at least 4 characters for the TV room code', true);
+      return;
+    }
+    SoundFX.tap();
+    onChangeRoomCode(clean);
+    setRoomInput('');
+    setRoomSwitcherOpen(false);
+  };
+
+  const clubTvCode = clubId ? getClubTvRoomCode(clubId) : '';
+  const isClubRoomActive = Boolean(clubTvCode && roomCode && roomCode.toUpperCase() === clubTvCode);
+
   const modeTitle = match
     ? match.mode === 'x01'
       ? `${match.startScore} ${match.doubleOut ? 'Double Out' : 'Straight Out'}${match.teamMode ? ' · 2v2' : ''}`
@@ -130,30 +295,76 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
     : label || 'Wicksy Darts';
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#08080a] text-zinc-100 flex flex-col overflow-hidden">
+    <div
+      onPointerDown={() => {
+        if (audioSuspended && tvSoundEnabled) {
+          void handleUnlockAudio();
+        }
+      }}
+      className="fixed inset-0 z-50 bg-[#08080a] text-zinc-100 flex flex-col overflow-hidden"
+    >
+      <CelebrationOverlay burst={activeBurst} />
+
       {/* Broadcast Top Bar */}
-      <header className="h-16 px-6 lg:px-10 bg-[#0c0c10]/95 border-b border-white/[0.08] flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3.5 min-w-0">
+      <header className="h-16 px-4 sm:px-6 lg:px-10 bg-[#0c0c10]/95 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
           <span className="w-2 h-8 rounded-full accent-bg shrink-0" />
           <div className="min-w-0">
-            <div className="font-display text-3xl lg:text-4xl font-black uppercase tracking-tight text-white leading-none truncate">
+            <div className="font-display text-2xl sm:text-3xl lg:text-4xl font-black uppercase tracking-tight text-white leading-none truncate">
               {modeTitle}
             </div>
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-400 tracking-wide uppercase mt-0.5">
-              <span className="inline-flex items-center gap-1.5 text-emerald-400">
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-400 tracking-wide uppercase mt-0.5 truncate">
+              <span className="inline-flex items-center gap-1.5 text-emerald-400 shrink-0">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 Live
               </span>
               {roomCode && (
-                <span className="font-mono-stat text-zinc-300">Room {roomCode.toUpperCase()}</span>
+                <span className="font-mono-stat text-zinc-300 truncate">
+                  {isClubRoomActive ? `Club TV · ${clubName || 'Shared'}` : `TV ${roomCode.toUpperCase()}`}
+                </span>
               )}
-              <span className="hidden sm:inline">· Wicksy Darts Scoreboard</span>
+              {viewersCount > 0 && (
+                <span className="hidden sm:inline text-zinc-400">
+                  · {viewersCount} watching
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {!standalone && resolvedCastUrl && (
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!standalone && onChangeRoomCode && (
+            <button
+              type="button"
+              onClick={() => {
+                SoundFX.tap();
+                setRoomSwitcherOpen((prev) => !prev);
+              }}
+              className="h-10 px-3 rounded-xl surface-key text-xs font-bold text-zinc-200 inline-flex items-center gap-1.5"
+            >
+              <Tv className="w-3.5 h-3.5 accent-text" />
+              <span className="hidden sm:inline">Switch Room</span>
+              <span className="sm:hidden">Room</span>
+            </button>
+          )}
+
+          {isRemotePlayback && (
+            <button
+              type="button"
+              onClick={() => {
+                void toggleTvSound();
+              }}
+              aria-label={tvSoundEnabled ? 'Mute TV audio' : 'Unmute TV audio'}
+              className={`h-10 px-3 rounded-xl surface-key text-xs font-bold inline-flex items-center gap-1.5 ${
+                tvSoundEnabled ? 'accent-text' : 'text-zinc-500'
+              }`}
+            >
+              {tvSoundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              <span className="hidden sm:inline">{tvSoundEnabled ? 'TV Sound' : 'Muted'}</span>
+            </button>
+          )}
+
+          {!standalone && !onChangeRoomCode && resolvedCastUrl && (
             <button
               type="button"
               onClick={handleCopyLink}
@@ -178,23 +389,134 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
               className="h-10 px-3.5 rounded-xl bg-rose-950/75 border border-rose-700/55 text-rose-100 text-xs font-bold inline-flex items-center gap-1.5"
             >
               <X className="w-4 h-4" />
-              Close TV
+              <span className="hidden sm:inline">Close TV</span>
             </button>
           )}
         </div>
       </header>
 
+      {/* Optional In-App Room Switcher Bar */}
+      {roomSwitcherOpen && !standalone && onChangeRoomCode && (
+        <div className="bg-[#111116] border-b border-white/10 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            {clubId && (
+              <button
+                type="button"
+                onClick={() => {
+                  SoundFX.tap();
+                  onChangeRoomCode(clubTvCode);
+                  setRoomSwitcherOpen(false);
+                }}
+                className={`px-3 py-2 rounded-xl border text-xs font-bold min-h-[38px] inline-flex items-center gap-1.5 ${
+                  isClubRoomActive ? 'accent-btn border-transparent' : 'surface-card text-zinc-200'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                {clubName ? `${clubName} TV` : 'Club TV'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                SoundFX.tap();
+                onChangeRoomCode(null);
+                setRoomSwitcherOpen(false);
+              }}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold min-h-[38px] ${
+                effectiveWatchMode === 'preview' ? 'accent-soft accent-text border-current/45' : 'surface-inset text-zinc-300'
+              }`}
+            >
+              This Device
+            </button>
+          </div>
+          <form onSubmit={handleSubmitRoomCode} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={roomInput}
+              onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+              placeholder="TV CODE"
+              maxLength={12}
+              autoCapitalize="characters"
+              className="w-28 sm:w-32 px-3 py-2 rounded-xl bg-[#09090b] border border-white/15 font-mono-stat text-xs font-black tracking-widest text-white uppercase min-h-[38px]"
+            />
+            <button
+              type="submit"
+              disabled={normalizeRoomCode(roomInput).length < 4}
+              className="px-3.5 py-2 rounded-xl accent-btn text-xs font-bold min-h-[38px] disabled:opacity-40"
+            >
+              Connect
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* One-Tap Audio Unlock Banner when browser suspends WebAudio on passive TV screen */}
+      {isRemotePlayback && tvSoundEnabled && audioSuspended && (
+        <button
+          type="button"
+          onClick={() => {
+            void handleUnlockAudio();
+          }}
+          className="bg-amber-400 text-zinc-950 px-4 py-2 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shrink-0"
+        >
+          <Volume2 className="w-4 h-4" />
+          Tap anywhere for TV sound &amp; British announcer
+        </button>
+      )}
+
       {/* Main Arena Stage */}
       <main className="flex-1 p-5 lg:p-8 flex flex-col justify-center overflow-auto">
         {!match ? (
-          <div className="max-w-2xl mx-auto text-center space-y-5">
+          <div className="max-w-xl w-full mx-auto text-center space-y-5">
             <Monitor className="w-14 h-14 accent-text mx-auto opacity-80" />
-            <h1 className="font-display text-6xl lg:text-7xl font-black uppercase tracking-tight text-white leading-none">
+            <h1 className="font-display text-5xl sm:text-6xl lg:text-7xl font-black uppercase tracking-tight text-white leading-none">
               Waiting for Match
             </h1>
             <p className="text-sm lg:text-base text-zinc-400">
-              Start any game on your phone or scorer device and live scores will appear here automatically.
+              Start a game on the scorer phone or connect directly below using your 6-character TV code or Shared Club.
             </p>
+
+            {!standalone && onChangeRoomCode && (
+              <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3 text-left">
+                {clubId && !isClubRoomActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      SoundFX.tap();
+                      onChangeRoomCode(clubTvCode);
+                    }}
+                    className="w-full py-3 px-4 rounded-xl accent-btn font-bold text-sm min-h-[46px] inline-flex items-center justify-center gap-2"
+                  >
+                    <Users className="w-4 h-4" />
+                    1-Tap Connect to {clubName || 'Shared Club'} TV
+                  </button>
+                )}
+                <form onSubmit={handleSubmitRoomCode} className="space-y-2">
+                  <div className="text-xs font-bold text-zinc-300">
+                    Or enter TV Room Code shown on the scorer phone
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={roomInput}
+                      onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+                      placeholder="E.G. K7P9M2"
+                      maxLength={12}
+                      autoCapitalize="characters"
+                      className="flex-1 min-w-0 bg-[#0d0d10] border border-white/15 rounded-xl px-3.5 py-2.5 text-base font-mono-stat font-black tracking-[0.18em] text-white uppercase min-h-[46px]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={normalizeRoomCode(roomInput).length < 4}
+                      className="px-4 py-2.5 rounded-xl surface-key text-white font-bold text-sm min-h-[46px] disabled:opacity-40 shrink-0"
+                    >
+                      Watch
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
             {recentWinner && (
               <div className="surface-card rounded-2xl p-6 inline-flex flex-col items-center gap-2 border border-amber-400/35">
                 <Trophy className="w-7 h-7 text-amber-400" />

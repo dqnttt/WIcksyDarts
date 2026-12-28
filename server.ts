@@ -348,7 +348,7 @@ async function createServer() {
   // Live TV / Monitor Scoreboard Cast Relay
   const tvStateByRoom = new Map<string, string>();
   const tvSubscribersByRoom = new Map<string, Set<express.Response>>();
-  const SAFE_ROOM_RE = /^[a-z0-9_-]{1,24}$/i;
+  const SAFE_ROOM_RE = /^[a-z0-9_-]{1,40}$/i;
   const normalizeRoom = (raw: unknown): string => {
     const val = typeof raw === 'string' ? raw.trim().toLowerCase() : 'main';
     return SAFE_ROOM_RE.test(val) ? val : 'main';
@@ -361,6 +361,8 @@ async function createServer() {
       label: typeof req.body?.label === 'string' ? req.body.label.slice(0, 80) : 'Wicksy Darts',
       match: req.body?.match ?? null,
       recentWinner: req.body?.recentWinner ?? null,
+      celebration: req.body?.celebration ?? null,
+      dartEvent: req.body?.dartEvent ?? null,
     };
     const serialized = JSON.stringify(payload);
     tvStateByRoom.set(room, serialized);
@@ -393,7 +395,14 @@ async function createServer() {
     res.setHeader('Cache-Control', 'no-store');
     const current = tvStateByRoom.get(room);
     if (current) return res.status(200).send(current);
-    return res.status(200).json({ updatedAt: Date.now(), label: 'Wicksy Darts', match: null, recentWinner: null });
+    return res.status(200).json({
+      updatedAt: Date.now(),
+      label: 'Wicksy Darts',
+      match: null,
+      recentWinner: null,
+      celebration: null,
+      dartEvent: null,
+    });
   });
 
   app.get('/api/tv-stream', (req, res) => {
@@ -414,7 +423,16 @@ async function createServer() {
     if (existing) {
       res.write(`data: ${existing}\n\n`);
     } else {
-      res.write(`data: ${JSON.stringify({ updatedAt: Date.now(), label: 'Wicksy Darts', match: null, recentWinner: null })}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({
+          updatedAt: Date.now(),
+          label: 'Wicksy Darts',
+          match: null,
+          recentWinner: null,
+          celebration: null,
+          dartEvent: null,
+        })}\n\n`
+      );
     }
 
     const heartbeat = setInterval(() => {

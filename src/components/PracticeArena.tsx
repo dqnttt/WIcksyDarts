@@ -14,6 +14,7 @@ import {
   type CheckoutPracticeSnapshot,
   type DoublesClockSnapshot,
   getAdjacentBoardNumbers,
+  getCatch40Points,
   getDoublesClockPool,
   getPracticeConfigLabel,
   matchScoringDrillPresetByTitle,
@@ -23,6 +24,7 @@ import {
   resolveScoringDrillPreset,
   type SavedPracticeEntry,
   type ScoringDrillSnapshot,
+  step121Target,
 } from '../practice';
 import { createEmptyHitMap } from '../storage';
 import type { HitMap, PlayerProfile } from '../types';
@@ -39,6 +41,8 @@ interface PracticeArenaProps {
     bestPatch: {
       bestCheckoutStreak?: number;
       highestCheckoutHit?: number;
+      best121Peak?: number;
+      bestCatch40Score?: number;
       bestDoublesClockDarts?: number | null;
       bestDoublesClockBullDarts?: number | null;
       scoringDrillId?: ActivePracticeConfig['scoringDrill'];
@@ -77,12 +81,19 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
   const lastSavedSessionIdRef = useRef<string | null>(null);
 
   // =========================================================================
-  // 1. CHECKOUT PRACTICE STATE
+  // 1. CHECKOUT PRACTICE STATE (including 121 Ladder & Catch 40)
   // =========================================================================
-  const initialCoTarget =
-    config.checkoutRange === 'custom'
-      ? config.checkoutCustomTarget
-      : pickRandomCheckoutTarget(config.checkoutRange);
+  const is121 = config.checkoutRange === '121';
+  const isCatch40 = config.checkoutRange === 'catch40';
+  const effectiveMaxDarts: number = is121 ? 9 : isCatch40 ? 6 : config.checkoutDartsPerAttempt;
+
+  const initialCoTarget = is121
+    ? 121
+    : isCatch40
+      ? 61
+      : config.checkoutRange === 'custom'
+        ? config.checkoutCustomTarget
+        : pickRandomCheckoutTarget(config.checkoutRange);
 
   const [coState, setCoState] = useState<CheckoutPracticeSnapshot>(() => {
     if (initialSave?.checkoutState && config.kind === 'checkout') {
@@ -99,6 +110,9 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
       streak: 0,
       bestStreak: 0,
       highestOut: 0,
+      peakTarget: is121 ? 121 : undefined,
+      catch40Score: isCatch40 ? 0 : undefined,
+      finished: false,
       totalDartsOnHits: 0,
       totalDarts: 0,
       busts: 0,
@@ -108,7 +122,58 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
   });
   const [coUndo, setCoUndo] = useState<CheckoutPracticeSnapshot[]>([]);
 
+  const finalizeCatch40 = (snap: CheckoutPracticeSnapshot) => {
+    if (sessionSaved) return;
+    const score = snap.catch40Score ?? 0;
+    const avgDarts = snap.hits > 0 ? (snap.totalDartsOnHits / snap.hits).toFixed(1) : '—';
+    const sessionId = `prac_${Date.now()}`;
+    lastSavedSessionIdRef.current = sessionId;
+    setSessionSaved(true);
+    onCompleteSession(
+      {
+        id: sessionId,
+        timestamp: Date.now(),
+        date: new Date().toLocaleDateString(),
+        playerId: player.id,
+        playerName: player.name,
+        playerColor: player.color,
+        kind: 'checkout',
+        title: 'Catch 40 (61–100)',
+        primaryMetric: `${score}/120`,
+        secondaryMetric: `${snap.hits}/${snap.attempts} cleared · Avg ${avgDarts}d`,
+        summary: `Catch 40: ${score}/120 pts (${snap.hits}/40 outs)`,
+        hitMap: snap.hitMap,
+        details: {
+          drillMode: 'catch40',
+          dartsThrown: snap.totalDarts,
+          attempts: snap.attempts,
+          hits: snap.hits,
+          bestStreak: snap.bestStreak,
+          highestOut: snap.highestOut,
+          catch40Score: score,
+          catch40Cleared: snap.hits,
+          avgDartsPerOut: avgDarts,
+          busts: snap.busts,
+          completedTargets: snap.completedTargets,
+        },
+      },
+      {
+        bestCheckoutStreak: snap.bestStreak,
+        highestCheckoutHit: snap.highestOut,
+        bestCatch40Score: score,
+      }
+    );
+  };
+
+  const getNextCheckoutTarget = (prevTarget: number, hit: boolean): number => {
+    if (is121) return step121Target(prevTarget, hit);
+    if (isCatch40) return Math.min(100, prevTarget + 1);
+    if (config.checkoutRange === 'custom') return config.checkoutCustomTarget;
+    return pickRandomCheckoutTarget(config.checkoutRange, prevTarget);
+  };
+
   const handleCheckoutDart = (base: number, forcedMult?: 1 | 2 | 3) => {
+    if (coState.finished) return;
     const rawM = forcedMult ?? (base === 0 ? 1 : mult);
     const m: 1 | 2 | 3 = base === 25 && rawM === 3 ? 2 : rawM;
     const pts = base * m;
@@ -133,29 +198,56 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
       const nextStreak = coState.streak + 1;
       const nextBestStreak = Math.max(coState.bestStreak, nextStreak);
       const nextHighest = Math.max(coState.highestOut, coState.targetStart);
-      SoundFX.crowdCheer(coState.targetStart >= 100 ? 'max' : 'big');
-      VoiceCaller.announceCallout('Game shot!', 'high', 'leg_won');
-      onTriggerBurst(
-        `${coState.targetStart} OUT!`,
-        `${nextDartsInAttempt} dart${nextDartsInAttempt === 1 ? '' : 's'} · Streak ${nextStreak}`,
-        'gold'
-      );
+      const nextTarget = getNextCheckoutTarget(coState.targetStart, true);
+      const earnedPts = isCatch40 ? getCatch40Points(nextDartsInAttempt, true) : undefined;
+      const nextCatch40Score = isCatch40 ? (coState.catch40Score ?? 0) + (earnedPts ?? 0) : undefined;
+      const nextPeakTarget = is121
+        ? Math.max(coState.peakTarget ?? 121, coState.targetStart, nextTarget)
+        : coState.peakTarget;
+      const catch40Done = isCatch40 && coState.targetStart >= 100;
 
-      const nextTarget =
-        config.checkoutRange === 'custom'
-          ? config.checkoutCustomTarget
-          : pickRandomCheckoutTarget(config.checkoutRange, coState.targetStart);
+      if (catch40Done) {
+        SoundFX.win();
+        VoiceCaller.announceCallout('Game shot, and the match!', 'high', 'match_won');
+        onTriggerBurst('CATCH 40 COMPLETE!', `${nextCatch40Score}/120 pts`, 'gold');
+      } else if (isCatch40) {
+        SoundFX.crowdCheer(earnedPts === 3 ? 'max' : 'big');
+        VoiceCaller.announceCallout('Game shot!', 'high', 'leg_won');
+        onTriggerBurst(
+          `${coState.targetStart} · +${earnedPts} PT${earnedPts === 1 ? '' : 'S'}!`,
+          `${nextDartsInAttempt} dart${nextDartsInAttempt === 1 ? '' : 's'} · ${nextCatch40Score}/120`,
+          earnedPts === 3 ? 'gold' : 'accent'
+        );
+      } else if (is121) {
+        const newPeak = (nextPeakTarget ?? 121) > (coState.peakTarget ?? 121);
+        SoundFX.crowdCheer(coState.targetStart >= 140 || newPeak ? 'max' : 'big');
+        VoiceCaller.announceCallout('Game shot!', 'high', 'leg_won');
+        onTriggerBurst(
+          `${coState.targetStart} OUT!`,
+          nextTarget > coState.targetStart ? `Climb to ${nextTarget} · Peak ${nextPeakTarget}` : `170 Cap Held!`,
+          newPeak || coState.targetStart >= 140 ? 'gold' : 'accent'
+        );
+      } else {
+        SoundFX.crowdCheer(coState.targetStart >= 100 ? 'max' : 'big');
+        VoiceCaller.announceCallout('Game shot!', 'high', 'leg_won');
+        onTriggerBurst(
+          `${coState.targetStart} OUT!`,
+          `${nextDartsInAttempt} dart${nextDartsInAttempt === 1 ? '' : 's'} · Streak ${nextStreak}`,
+          'gold'
+        );
+      }
 
       const nextLog: PracticeCheckoutAttemptLog = {
         target: coState.targetStart,
         hit: true,
         darts: nextDartsInAttempt,
         labels: nextAttemptLabels,
+        ...(typeof earnedPts === 'number' ? { points: earnedPts } : {}),
       };
 
-      setCoState({
-        targetStart: nextTarget,
-        remaining: nextTarget,
+      const nextSnap: CheckoutPracticeSnapshot = {
+        targetStart: catch40Done ? coState.targetStart : nextTarget,
+        remaining: catch40Done ? 0 : nextTarget,
         dartsInAttempt: 0,
         visitDarts: [],
         attemptLabels: [],
@@ -164,12 +256,19 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
         streak: nextStreak,
         bestStreak: nextBestStreak,
         highestOut: nextHighest,
+        peakTarget: nextPeakTarget,
+        catch40Score: nextCatch40Score,
+        finished: catch40Done,
         totalDartsOnHits: coState.totalDartsOnHits + nextDartsInAttempt,
         totalDarts: nextTotalDarts,
         busts: coState.busts,
         completedTargets: [...coState.completedTargets, nextLog],
         hitMap: nextHitMap,
-      });
+      };
+      setCoState(nextSnap);
+      if (catch40Done) {
+        finalizeCatch40(nextSnap);
+      }
       return;
     }
 
@@ -177,16 +276,26 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
     if (nextRem < 0 || nextRem === 1 || (nextRem === 0 && !isDoubleFinish)) {
       setShakeKey((k) => k + 1);
       VoiceCaller.announceCallout('Bust!', 'normal', 'bust');
-      const maxDarts = config.checkoutDartsPerAttempt;
-      // If unlimited ('0') or 6-dart attempt still has a second visit left:
-      if (maxDarts === 0 || (maxDarts === 6 && nextDartsInAttempt <= 3)) {
-        // Restore score to start of this visit (up to 3 darts)
+
+      // Check whether this attempt still has another visit remaining
+      const nextVisitStartDartIdx =
+        effectiveMaxDarts === 0
+          ? nextDartsInAttempt
+          : nextDartsInAttempt <= 3
+            ? 3
+            : nextDartsInAttempt <= 6
+              ? 6
+              : 9;
+      const hasVisitRemaining =
+        effectiveMaxDarts === 0 || nextVisitStartDartIdx < effectiveMaxDarts;
+
+      if (hasVisitRemaining) {
         const visitPts = coState.visitDarts.reduce((s, d) => s + d.score, 0);
         const restoredRem = coState.remaining + visitPts;
         setCoState({
           ...coState,
           remaining: restoredRem,
-          dartsInAttempt: maxDarts === 6 ? 3 : nextDartsInAttempt,
+          dartsInAttempt: nextVisitStartDartIdx,
           visitDarts: [],
           attemptLabels: nextAttemptLabels,
           totalDarts: nextTotalDarts,
@@ -197,61 +306,84 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
         return;
       }
 
-      // Otherwise fail this attempt and move to next target
-      const nextTarget =
-        config.checkoutRange === 'custom'
-          ? config.checkoutCustomTarget
-          : pickRandomCheckoutTarget(config.checkoutRange, coState.targetStart);
+      // Final visit busted: fail this attempt and move to next target
+      const nextTarget = getNextCheckoutTarget(coState.targetStart, false);
+      const catch40Done = isCatch40 && coState.targetStart >= 100;
       const nextLog: PracticeCheckoutAttemptLog = {
         target: coState.targetStart,
         hit: false,
         darts: nextDartsInAttempt,
         labels: nextAttemptLabels,
+        ...(isCatch40 ? { points: 0 } : {}),
       };
-      setCoState({
+      const nextSnap: CheckoutPracticeSnapshot = {
         ...coState,
-        targetStart: nextTarget,
-        remaining: nextTarget,
+        targetStart: catch40Done ? coState.targetStart : nextTarget,
+        remaining: catch40Done ? 0 : nextTarget,
         dartsInAttempt: 0,
         visitDarts: [],
         attemptLabels: [],
         attempts: coState.attempts + 1,
         streak: 0,
+        finished: catch40Done,
         totalDarts: nextTotalDarts,
         busts: coState.busts + 1,
         completedTargets: [...coState.completedTargets, nextLog],
         hitMap: nextHitMap,
-      });
-      onNotify(`Missed ${coState.targetStart} (Bust)`, true);
+      };
+      setCoState(nextSnap);
+      if (catch40Done) {
+        SoundFX.crowdCheer('big');
+        onTriggerBurst('CATCH 40 COMPLETE!', `${nextSnap.catch40Score ?? 0}/120 pts`, 'gold');
+        finalizeCatch40(nextSnap);
+      } else {
+        onNotify(
+          is121 && nextTarget < coState.targetStart
+            ? `Missed ${coState.targetStart} · Back to ${nextTarget}`
+            : `Missed ${coState.targetStart} (Bust)`,
+          true
+        );
+      }
       return;
     }
 
     // Check if attempt dart budget exhausted
-    if (config.checkoutDartsPerAttempt > 0 && nextDartsInAttempt >= config.checkoutDartsPerAttempt) {
-      const nextTarget =
-        config.checkoutRange === 'custom'
-          ? config.checkoutCustomTarget
-          : pickRandomCheckoutTarget(config.checkoutRange, coState.targetStart);
+    if (effectiveMaxDarts > 0 && nextDartsInAttempt >= effectiveMaxDarts) {
+      const nextTarget = getNextCheckoutTarget(coState.targetStart, false);
+      const catch40Done = isCatch40 && coState.targetStart >= 100;
       const nextLog: PracticeCheckoutAttemptLog = {
         target: coState.targetStart,
         hit: false,
         darts: nextDartsInAttempt,
         labels: nextAttemptLabels,
+        ...(isCatch40 ? { points: 0 } : {}),
       };
-      setCoState({
+      const nextSnap: CheckoutPracticeSnapshot = {
         ...coState,
-        targetStart: nextTarget,
-        remaining: nextTarget,
+        targetStart: catch40Done ? coState.targetStart : nextTarget,
+        remaining: catch40Done ? 0 : nextTarget,
         dartsInAttempt: 0,
         visitDarts: [],
         attemptLabels: [],
         attempts: coState.attempts + 1,
         streak: 0,
+        finished: catch40Done,
         totalDarts: nextTotalDarts,
         completedTargets: [...coState.completedTargets, nextLog],
         hitMap: nextHitMap,
-      });
-      onNotify(`Left ${nextRem} on ${coState.targetStart}`);
+      };
+      setCoState(nextSnap);
+      if (catch40Done) {
+        SoundFX.crowdCheer('big');
+        onTriggerBurst('CATCH 40 COMPLETE!', `${nextSnap.catch40Score ?? 0}/120 pts`, 'gold');
+        finalizeCatch40(nextSnap);
+      } else {
+        onNotify(
+          is121 && nextTarget < coState.targetStart
+            ? `Left ${nextRem} on ${coState.targetStart} · Drop to ${nextTarget}`
+            : `Left ${nextRem} on ${coState.targetStart}`
+        );
+      }
       return;
     }
 
@@ -269,29 +401,35 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
   };
 
   const handleCheckoutSkip = () => {
+    if (coState.finished) return;
     SoundFX.tap();
     setCoUndo((prev) => [...prev.slice(-29), coState]);
-    const nextTarget =
-      config.checkoutRange === 'custom'
-        ? config.checkoutCustomTarget
-        : pickRandomCheckoutTarget(config.checkoutRange, coState.targetStart);
+    const nextTarget = getNextCheckoutTarget(coState.targetStart, false);
+    const catch40Done = isCatch40 && coState.targetStart >= 100;
     const nextLog: PracticeCheckoutAttemptLog = {
       target: coState.targetStart,
       hit: false,
       darts: coState.dartsInAttempt,
       labels: coState.attemptLabels,
+      ...(isCatch40 ? { points: 0 } : {}),
     };
-    setCoState({
+    const nextSnap: CheckoutPracticeSnapshot = {
       ...coState,
-      targetStart: nextTarget,
-      remaining: nextTarget,
+      targetStart: catch40Done ? coState.targetStart : nextTarget,
+      remaining: catch40Done ? 0 : nextTarget,
       dartsInAttempt: 0,
       visitDarts: [],
       attemptLabels: [],
       attempts: coState.attempts + 1,
       streak: 0,
+      finished: catch40Done,
       completedTargets: [...coState.completedTargets, nextLog],
-    });
+    };
+    setCoState(nextSnap);
+    if (catch40Done) {
+      onTriggerBurst('CATCH 40 COMPLETE!', `${nextSnap.catch40Score ?? 0}/120 pts`, 'gold');
+      finalizeCatch40(nextSnap);
+    }
   };
 
   const handleCheckoutFinishAndSave = () => {
@@ -302,6 +440,9 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
     const pct = coState.attempts > 0 ? Math.round((coState.hits / coState.attempts) * 100) : 0;
     const avgDarts =
       coState.hits > 0 ? (coState.totalDartsOnHits / coState.hits).toFixed(1) : '—';
+    const peak121 = is121 ? Math.max(121, coState.peakTarget ?? 121) : undefined;
+    const c40Score = isCatch40 ? coState.catch40Score ?? 0 : undefined;
+
     onCompleteSession(
       {
         id: `prac_${Date.now()}`,
@@ -311,19 +452,32 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
         playerName: player.name,
         playerColor: player.color,
         kind: 'checkout',
-        title: `Checkout Practice (${
-          config.checkoutRange === 'custom' ? config.checkoutCustomTarget : config.checkoutRange
-        })`,
-        primaryMetric: `${pct}%`,
-        secondaryMetric: `${coState.hits}/${coState.attempts} · Best streak ${coState.bestStreak} · Avg ${avgDarts}d`,
-        summary: `${coState.hits}/${coState.attempts} outs hit`,
+        title: getPracticeConfigLabel(config),
+        primaryMetric: is121
+          ? `Peak ${peak121}`
+          : isCatch40
+            ? `${c40Score}/120`
+            : `${pct}%`,
+        secondaryMetric: is121
+          ? `${coState.hits}/${coState.attempts} outs · High ${coState.highestOut || '—'} · Avg ${avgDarts}d`
+          : isCatch40
+            ? `${coState.hits}/${coState.attempts} cleared · Avg ${avgDarts}d`
+            : `${coState.hits}/${coState.attempts} · Best streak ${coState.bestStreak} · Avg ${avgDarts}d`,
+        summary: is121
+          ? `121 Ladder Peak ${peak121}`
+          : isCatch40
+            ? `Catch 40: ${c40Score}/120 pts`
+            : `${coState.hits}/${coState.attempts} outs hit`,
         hitMap: coState.hitMap,
         details: {
+          drillMode: config.checkoutRange,
           dartsThrown: coState.totalDarts,
           attempts: coState.attempts,
           hits: coState.hits,
           bestStreak: coState.bestStreak,
           highestOut: coState.highestOut,
+          ...(typeof peak121 === 'number' ? { peakTarget: peak121 } : {}),
+          ...(typeof c40Score === 'number' ? { catch40Score: c40Score, catch40Cleared: coState.hits } : {}),
           avgDartsPerOut: avgDarts,
           busts: coState.busts,
           completedTargets: coState.completedTargets,
@@ -332,9 +486,11 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
       {
         bestCheckoutStreak: coState.bestStreak,
         highestCheckoutHit: coState.highestOut,
+        ...(typeof peak121 === 'number' ? { best121Peak: peak121 } : {}),
+        ...(typeof c40Score === 'number' ? { bestCatch40Score: c40Score } : {}),
       }
     );
-    onNotify('Checkout practice saved');
+    onNotify(is121 ? '121 Ladder saved' : isCatch40 ? 'Catch 40 saved' : 'Checkout practice saved');
     onExit();
   };
 
@@ -518,13 +674,17 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
     };
 
     if (config.kind === 'checkout') {
-      if (coState.totalDarts === 0 && coState.attempts === 0) {
+      if (coState.finished || (coState.totalDarts === 0 && coState.attempts === 0)) {
         onStateChange(null);
         return;
       }
       onStateChange({
         ...baseMeta,
-        progressLabel: `Target ${coState.remaining} · ${coState.hits}/${coState.attempts} outs`,
+        progressLabel: is121
+          ? `Target ${coState.remaining} · Peak ${coState.peakTarget ?? 121}`
+          : isCatch40
+            ? `${coState.targetStart}/100 · ${coState.catch40Score ?? 0}/120 pts`
+            : `Target ${coState.remaining} · ${coState.hits}/${coState.attempts} outs`,
         checkoutState: coState,
       });
       return;
@@ -723,16 +883,133 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
   };
 
   // =========================================================================
-  // RENDER: CHECKOUT PRACTICE
+  // RENDER: CHECKOUT PRACTICE (including 121 Ladder & Catch 40)
   // =========================================================================
   if (config.kind === 'checkout') {
-    const practiceDartsLeft: 1 | 2 | 3 =
-      config.checkoutDartsPerAttempt > 0
-        ? (Math.max(1, Math.min(3, config.checkoutDartsPerAttempt - coState.dartsInAttempt)) as 1 | 2 | 3)
-        : 3;
+    const avgDarts = coState.hits > 0 ? (coState.totalDartsOnHits / coState.hits).toFixed(1) : '—';
+
+    if (isCatch40 && coState.finished) {
+      const pts3 = coState.completedTargets.filter((t) => t.points === 3).length;
+      const pts2 = coState.completedTargets.filter((t) => t.points === 2).length;
+      const pts1 = coState.completedTargets.filter((t) => t.points === 1).length;
+      const score = coState.catch40Score ?? 0;
+
+      return (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-4 pb-4"
+        >
+          <div className="surface-card-active rounded-2xl p-5 text-center space-y-2">
+            <Trophy className="w-10 h-10 text-amber-400 mx-auto" />
+            <h2 className="font-display text-4xl font-black uppercase tracking-tight text-white leading-none">
+              Catch 40 Complete
+            </h2>
+            <div className="font-display text-6xl font-black accent-text tabular-nums leading-none">
+              {score}
+              <span className="text-2xl text-zinc-400 font-bold"> / 120</span>
+            </div>
+            <div className="text-xs font-semibold text-zinc-300 tabular-nums">
+              {coState.hits}/40 targets cleared · Avg {avgDarts} darts/out · Saved for {player.name}
+            </div>
+          </div>
+
+          <div className="surface-card rounded-2xl p-4 grid grid-cols-3 gap-2 text-center tabular-nums">
+            <div className="surface-inset rounded-xl p-2.5">
+              <div className="text-[11px] text-zinc-400">3 Pts (2d)</div>
+              <div className="font-display text-2xl font-extrabold text-amber-300 mt-0.5">{pts3}</div>
+            </div>
+            <div className="surface-inset rounded-xl p-2.5">
+              <div className="text-[11px] text-zinc-400">2 Pts (3d)</div>
+              <div className="font-display text-2xl font-extrabold accent-text mt-0.5">{pts2}</div>
+            </div>
+            <div className="surface-inset rounded-xl p-2.5">
+              <div className="text-[11px] text-zinc-400">1 Pt (4–6d)</div>
+              <div className="font-display text-2xl font-extrabold text-sky-300 mt-0.5">{pts1}</div>
+            </div>
+          </div>
+
+          <div className="surface-card rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-zinc-400">
+              <span className="font-bold">61–100 Scorecard</span>
+              <span className="font-mono-stat">{coState.totalDarts} darts thrown</span>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {coState.completedTargets.map((row) => (
+                <div
+                  key={row.target}
+                  className={`rounded-xl border p-2 text-center tabular-nums ${
+                    row.points === 3
+                      ? 'bg-amber-950/50 border-amber-400/60'
+                      : row.points === 2
+                        ? 'accent-soft border-current/35'
+                        : row.points === 1
+                          ? 'bg-sky-950/40 border-sky-500/40'
+                          : 'surface-inset text-zinc-500 opacity-75'
+                  }`}
+                >
+                  <div className="text-[11px] font-bold text-white">{row.target}</div>
+                  <div
+                    className={`font-mono-stat text-xs font-black mt-0.5 ${
+                      row.points === 3
+                        ? 'text-amber-300'
+                        : row.points === 2
+                          ? 'accent-text'
+                          : row.points === 1
+                            ? 'text-sky-300'
+                            : 'text-rose-400'
+                    }`}
+                  >
+                    {row.points ? `+${row.points}` : '0'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={coUndo.length === 0}
+              onClick={() => {
+                const prev = coUndo[coUndo.length - 1];
+                if (!prev) return;
+                SoundFX.tap();
+                VoiceCaller.clear();
+                setCoUndo((u) => u.slice(0, -1));
+                setCoState({ ...prev, finished: false });
+                setSessionSaved(false);
+                if (lastSavedSessionIdRef.current) {
+                  onUndoLastComplete?.(lastSavedSessionIdRef.current);
+                  lastSavedSessionIdRef.current = null;
+                }
+              }}
+              className="py-3.5 px-2 rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-sm min-h-[48px] disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              Go Back
+            </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="py-3.5 px-2 rounded-xl accent-btn font-bold text-sm min-h-[48px]"
+            >
+              Practice Hub
+            </button>
+          </div>
+        </motion.div>
+      );
+    }
+
+    const practiceDartsLeft: 1 | 2 | 3 = (
+      effectiveMaxDarts > 0
+        ? Math.max(1, Math.min(3 - coState.visitDarts.length, effectiveMaxDarts - coState.dartsInAttempt))
+        : Math.max(1, 3 - coState.visitDarts.length)
+    ) as 1 | 2 | 3;
     const smart = getSmartCheckout(coState.remaining, true, player.preferredDouble, practiceDartsLeft);
     const coPct = coState.attempts > 0 ? Math.round((coState.hits / coState.attempts) * 100) : 0;
-    const avgDarts = coState.hits > 0 ? (coState.totalDartsOnHits / coState.hits).toFixed(1) : '—';
+    const currentVisitNum = Math.floor(coState.dartsInAttempt / 3) + 1;
+    const totalVisitsInAttempt = effectiveMaxDarts > 0 ? Math.ceil(effectiveMaxDarts / 3) : null;
 
     return (
       <div
@@ -743,10 +1020,17 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
           <div className="flex items-start justify-between gap-2.5">
             <div>
               <div className="text-[11px] font-semibold text-zinc-400">
-                Attempt #{coState.attempts + 1} ·{' '}
-                {config.checkoutDartsPerAttempt === 0
-                  ? `Dart ${coState.dartsInAttempt + 1}`
-                  : `Dart ${coState.dartsInAttempt + 1} of ${config.checkoutDartsPerAttempt}`}
+                {isCatch40
+                  ? `Target ${coState.targetStart}/100 · Visit ${currentVisitNum}/2 · Dart ${coState.dartsInAttempt + 1}/6`
+                  : is121
+                    ? `121 Ladder · Visit ${currentVisitNum}/3 · Dart ${coState.dartsInAttempt + 1}/9`
+                    : `Attempt #${coState.attempts + 1} · ${
+                        effectiveMaxDarts === 0
+                          ? `Dart ${coState.dartsInAttempt + 1}`
+                          : `Dart ${coState.dartsInAttempt + 1} of ${effectiveMaxDarts}${
+                              totalVisitsInAttempt && totalVisitsInAttempt > 1 ? ` (V${currentVisitNum})` : ''
+                            }`
+                      }`}
               </div>
               <motion.div
                 key={coState.remaining}
@@ -760,12 +1044,34 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
             </div>
             <div className="text-right tabular-nums">
               <div className="text-[11px] text-zinc-400">{player.name}</div>
-              <div className="font-display text-xl sm:text-2xl font-extrabold accent-text leading-tight mt-0.5">
-                {coState.hits}/{coState.attempts} ({coPct}%)
-              </div>
-              <div className="text-[10px] sm:text-[11px] text-zinc-400 mt-0.5">
-                Streak {coState.streak} · Best {coState.bestStreak} · Avg {avgDarts}d
-              </div>
+              {is121 ? (
+                <>
+                  <div className="font-display text-xl sm:text-2xl font-extrabold text-amber-300 leading-tight mt-0.5">
+                    Peak {coState.peakTarget ?? 121}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-zinc-400 mt-0.5">
+                    {coState.hits}/{coState.attempts} outs · Streak {coState.streak}
+                  </div>
+                </>
+              ) : isCatch40 ? (
+                <>
+                  <div className="font-display text-xl sm:text-2xl font-extrabold text-amber-300 leading-tight mt-0.5">
+                    {coState.catch40Score ?? 0}/120 pts
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-zinc-400 mt-0.5">
+                    {coState.hits}/{coState.attempts} cleared · Avg {avgDarts}d
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="font-display text-xl sm:text-2xl font-extrabold accent-text leading-tight mt-0.5">
+                    {coState.hits}/{coState.attempts} ({coPct}%)
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-zinc-400 mt-0.5">
+                    Streak {coState.streak} · Best {coState.bestStreak} · Avg {avgDarts}d
+                  </div>
+                </>
+              )}
             </div>
           </div>
 

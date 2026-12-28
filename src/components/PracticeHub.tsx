@@ -340,7 +340,10 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
                       key={r.id}
                       type="button"
                       whileTap={{ scale: 0.96 }}
-                      onClick={() => setCheckoutRange(r.id)}
+                      onClick={() => {
+                        SoundFX.tap();
+                        setCheckoutRange(r.id);
+                      }}
                       className={`p-3 rounded-xl border text-left min-h-[58px] transition-colors ${
                         active ? 'accent-soft text-white' : 'surface-inset text-zinc-400'
                       }`}
@@ -349,6 +352,59 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
                         {r.label}
                       </div>
                       <div className="text-[11px] opacity-80">{r.desc}</div>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-1 hairline-t">
+              <div className="text-xs font-semibold text-amber-300 pt-2">Pressure Drills</div>
+              <div className="grid grid-cols-1 gap-2">
+                {(
+                  [
+                    {
+                      id: '121' as const,
+                      label: '121 Ladder',
+                      desc: '9 darts · Hit to climb +1, miss drops -1 (floor 121)',
+                      pbLabel: 'PB Peak',
+                      pbValue: bests.best121Peak > 0 ? String(bests.best121Peak) : '—',
+                    },
+                    {
+                      id: 'catch40' as const,
+                      label: 'Catch 40 (61–100)',
+                      desc: '6 darts per out · +3 pts (2d), +2 pts (3d), +1 pt (4–6d)',
+                      pbLabel: 'PB Score',
+                      pbValue: bests.bestCatch40Score > 0 ? `${bests.bestCatch40Score}/120` : '—',
+                    },
+                  ]
+                ).map((d) => {
+                  const active = checkoutRange === d.id;
+                  return (
+                    <motion.button
+                      key={d.id}
+                      type="button"
+                      whileTap={{ scale: 0.975 }}
+                      onClick={() => {
+                        SoundFX.tap();
+                        setCheckoutRange(d.id);
+                      }}
+                      className={`w-full p-3 rounded-xl border text-left min-h-[58px] transition-colors flex items-center justify-between gap-3 ${
+                        active ? 'accent-soft text-white' : 'surface-inset text-zinc-300'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className={`text-sm font-bold ${active ? 'accent-text' : 'text-white'}`}>
+                          {d.label}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">{d.desc}</div>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-[10px] text-zinc-500">{d.pbLabel}</div>
+                        <div className="font-mono-stat text-sm font-bold text-amber-300">
+                          {d.pbValue}
+                        </div>
+                      </div>
                     </motion.button>
                   );
                 })}
@@ -377,31 +433,40 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
               </div>
             )}
 
-            <div className="space-y-1.5 pt-1 hairline-t">
-              <div className="text-xs font-semibold text-zinc-400 pt-2">Darts per target</div>
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { val: 3, label: '3 Darts' },
-                    { val: 6, label: '6 Darts' },
-                    { val: 0, label: 'Until Out' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.val}
-                    type="button"
-                    onClick={() => setCheckoutDartsPerAttempt(opt.val)}
-                    className={`py-2.5 rounded-xl border text-xs font-bold min-h-[44px] transition-colors ${
-                      checkoutDartsPerAttempt === opt.val
-                        ? 'accent-btn border-transparent'
-                        : 'surface-inset text-zinc-300'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            {checkoutRange === '121' || checkoutRange === 'catch40' ? (
+              <div className="pt-2 hairline-t text-[11px] text-zinc-400 flex items-center justify-between gap-2">
+                <span>Attempt Budget</span>
+                <span className="font-bold text-white">
+                  {checkoutRange === '121' ? '9 Darts (3 Visits) · Bogeys Skipped' : '6 Darts (2 Visits) · 40 Targets'}
+                </span>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-1.5 pt-1 hairline-t">
+                <div className="text-xs font-semibold text-zinc-400 pt-2">Darts per target</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { val: 3, label: '3 Darts' },
+                      { val: 6, label: '6 Darts' },
+                      { val: 0, label: 'Until Out' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => setCheckoutDartsPerAttempt(opt.val)}
+                      className={`py-2.5 rounded-xl border text-xs font-bold min-h-[44px] transition-colors ${
+                        checkoutDartsPerAttempt === opt.val
+                          ? 'accent-btn border-transparent'
+                          : 'surface-inset text-zinc-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </motion.section>
         )}
 
@@ -636,7 +701,11 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
         <Play className="w-5 h-5 fill-current" />
         Start{' '}
         {kind === 'checkout'
-          ? 'Checkout Practice'
+          ? checkoutRange === '121'
+            ? '121 Ladder'
+            : checkoutRange === 'catch40'
+              ? 'Catch 40'
+              : 'Checkout Practice'
           : kind === 'doubles_clock'
             ? 'Doubles Clock'
             : 'Scoring Drill'}

@@ -14,6 +14,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wifi,
 } from 'lucide-react';
 import {
   type AppUpdateInfo,
@@ -55,12 +56,13 @@ import {
 import { ClubSyncModal } from './components/ClubSyncModal';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getNewlyUnlockedBadges } from './achievements';
-import { normalizeAnnouncerVoice, SoundFX, VoiceCaller } from './audio';
+import { type DartImpactKind, normalizeAnnouncerVoice, SoundFX, VoiceCaller } from './audio';
 import { ALL_DOUBLE_OPTIONS } from './checkouts';
 import { CastTvModal } from './components/CastTvModal';
 import { CelebrationBurst, CelebrationOverlay } from './components/CelebrationOverlay';
 import { HistoryView } from './components/HistoryView';
 import { LaunchSplash } from './components/LaunchSplash';
+import { LiveMatchModal } from './components/LiveMatchModal';
 import { LogPastCamdenModal } from './components/LogPastCamdenModal';
 import { MatchStatsDrawer } from './components/MatchStatsDrawer';
 import { MatchView } from './components/MatchView';
@@ -71,6 +73,26 @@ import { PracticeArena } from './components/PracticeArena';
 import { SettingsView } from './components/SettingsView';
 import { StatsView } from './components/StatsView';
 import { TvScoreboardView } from './components/TvScoreboardView';
+import { buildRemoteFinishSavePayload } from './liveFinishSync';
+import {
+  countActiveTvViewers,
+  createLiveMatchRoom,
+  fetchLiveMatchRoom,
+  generateShortRoomCode,
+  getClubTvRoomCode,
+  joinOrClaimLiveRoomSeats,
+  type LiveMatchEvent,
+  type LiveMatchRoomDoc,
+  normalizeRoomCode,
+  publishTvCastRoomState,
+  pushLiveMatchUpdate,
+  rematchLiveMatchRoom,
+  sendTvViewerHeartbeat,
+  stripMatchForSync,
+  subscribeLiveMatchRoom,
+  subscribeTvCastRoom,
+  type TvCastRoomDoc,
+} from './liveRooms';
 import {
   type ActivePracticeConfig,
   clearPracticeHistoryFromStore,
@@ -157,8 +179,19 @@ import type {
   TabId,
   TournamentState,
   TvCastPayload,
+  TvCelebrationPayload,
+  TvDartEventPayload,
   X01MatchState,
 } from './types';
+
+function getMatchActiveTurnPlayerId(m: MatchState | null): string | null {
+  if (!m || m._finished) return null;
+  if (m.mode === 'golf') {
+    const active = getGolfActivePlayers(m)[m.turnIndex] || getGolfActivePlayers(m)[0];
+    return active?.id ?? null;
+  }
+  return m.players[m.turnIndex]?.id ?? null;
+}
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'play', label: 'Play', icon: Crosshair },
@@ -221,22 +254,31 @@ export default function App() {
   const [otaProgress, setOtaProgress] = useState(0);
   const [otaError, setOtaError] = useState<string | null>(null);
 
-  const tvRoom = useMemo(() => {
-    if (typeof window === 'undefined') return 'main';
-    const paramRoom = new URLSearchParams(window.location.search).get('room')?.trim().toLowerCase();
-    if (paramRoom && /^[a-z0-9_-]{1,24}$/.test(paramRoom)) return paramRoom;
+  const [tvRoom, setTvRoom] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'MAIN01';
+    const paramRoom = new URLSearchParams(window.location.search).get('room');
+    const cleanParam = paramRoom ? normalizeRoomCode(paramRoom) : '';
+    if (cleanParam.length >= 4) return cleanParam;
     try {
       const saved = window.localStorage.getItem('wicksy_tv_room');
-      if (saved && /^[a-z0-9_-]{1,24}$/.test(saved)) return saved;
-      const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-      let code = '';
-      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      const cleanSaved = saved ? normalizeRoomCode(saved) : '';
+      if (cleanSaved.length >= 4) return cleanSaved;
+      const code = generateShortRoomCode(6);
       window.localStorage.setItem('wicksy_tv_room', code);
       return code;
     } catch {
-      return 'main';
+      return 'MAIN01';
     }
-  }, []);
+  });
+  const [useClubTv, setUseClubTv] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('wicksy_use_club_tv');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
 
   const [setup, setSetup] = useState<MatchSetup>(() => ({
     mode: 'x01',
@@ -302,11 +344,18 @@ export default function App() {
   const [tvOverlayOpen, setTvOverlayOpen] = useState(false);
   const [castModalOpen, setCastModalOpen] = useState(false);
   const [tvViewers, setTvViewers] = useState(0);
+  const [tvWatchRoomCode, setTvWatchRoomCode] = useState<string | null>(null);
+  const [remoteTvDoc, setRemoteTvDoc] = useState<TvCastRoomDoc | null>(null);
+  const [hostTvDoc, setHostTvDoc] = useState<TvCastRoomDoc | null>(null);
+  const [tvLastCelebration, setTvLastCelebration] = useState<TvCelebrationPayload | null>(null);
+  const [tvLastDartEvent, setTvLastDartEvent] = useState<TvDartEventPayload | null>(null);
   const [tvPayload, setTvPayload] = useState<TvCastPayload>({
     updatedAt: 0,
     label: 'Wicksy Darts',
     match: null,
     recentWinner: null,
+    celebration: null,
+    dartEvent: null,
   });
   const [tvRecentWinner, setTvRecentWinner] = useState<{
     name: string;
@@ -314,6 +363,12 @@ export default function App() {
     summary: string;
     mode: string;
   } | null>(null);
+  const [liveRoomCode, setLiveRoomCode] = useState<string>('');
+  const [liveRoom, setLiveRoom] = useState<LiveMatchRoomDoc | null>(null);
+  const [liveModalOpen, setLiveModalOpen] = useState(false);
+  const [liveOverrideTurn, setLiveOverrideTurn] = useState(false);
+  const [hostLiveOnStart, setHostLiveOnStart] = useState(false);
+
   const lastMatchOrderRef = useRef<string[]>([]);
   const lastFinishRollbackRef = useRef<{
     historyEntryId: string;
@@ -334,6 +389,31 @@ export default function App() {
   } | null>(null);
   const tvSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tvChannelRef = useRef<BroadcastChannel | null>(null);
+  const firestoreTvTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tvPublishedOnceRef = useRef<boolean>(false);
+
+  const liveRoomRef = useRef<LiveMatchRoomDoc | null>(null);
+  liveRoomRef.current = liveRoom;
+  const liveRoomCodeRef = useRef<string>('');
+  liveRoomCodeRef.current = liveRoomCode;
+  const liveVersionRef = useRef<number>(0);
+  const lastReplayedLiveEventIdRef = useRef<number>(0);
+  const hasAppliedLiveInitialRef = useRef<boolean>(false);
+  const recordedLiveFinishKeyRef = useRef<string>('');
+  const liveUndoStackRef = useRef<string[]>(initialRef.current?.activeMatch?.undoStack ?? []);
+  const pendingFeedbackRef = useRef<{
+    eventId: number;
+    dartImpact?: DartImpactKind;
+    cheer?: 'small' | 'big' | 'max';
+    sfx?: LiveMatchEvent['sfx'];
+    voiceText?: string;
+    voicePriority?: 'normal' | 'high';
+    voiceClipKey?: string | null;
+    scoreVal?: number;
+    burstHeadline?: string;
+    burstSub?: string;
+    burstTone?: 'gold' | 'accent' | 'danger';
+  } | null>(null);
 
   // Account-free Shared Club Sync state (backed by local device ID + Firestore club code)
   const [deviceId, setDeviceId] = useState<string>(() => getOrCreateDeviceId());
@@ -409,6 +489,19 @@ export default function App() {
   const practiceStoreRef = useRef(practiceStore);
   practiceStoreRef.current = practiceStore;
 
+  const effectiveTvRoom = useMemo(() => {
+    if (isTvStandalone) return tvRoom;
+    if (isClubMode && activeClubId && useClubTv) {
+      return getClubTvRoomCode(activeClubId) || tvRoom;
+    }
+    return tvRoom;
+  }, [isTvStandalone, tvRoom, isClubMode, activeClubId, useClubTv]);
+
+  const combinedTvViewers = useMemo(() => {
+    const fsCount = countActiveTvViewers(hostTvDoc?.viewers);
+    return Math.max(tvViewers, fsCount);
+  }, [tvViewers, hostTvDoc?.viewers]);
+
   const showToast = useCallback((msg: string, isError = false) => {
     setToast({ msg, isError });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -452,11 +545,45 @@ export default function App() {
     return () => clearTimeout(t);
   }, [isTvStandalone, runUpdateCheck]);
 
+  const handleToggleUseClubTv = useCallback((nextUseClub: boolean) => {
+    setUseClubTv(nextUseClub);
+    try {
+      window.localStorage.setItem('wicksy_use_club_tv', String(nextUseClub));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleRegenerateTvRoom = useCallback(() => {
+    const next = generateShortRoomCode(6);
+    setTvRoom(next);
+    try {
+      window.localStorage.setItem('wicksy_tv_room', next);
+    } catch {
+      // ignore
+    }
+    showToast(`New TV code: ${next}`);
+  }, [showToast]);
+
   const triggerBurst = useCallback(
     (headline: string, subtitle?: string, tone: CelebrationBurst['tone'] = 'accent') => {
-      setBurst({ id: Date.now() + Math.floor(Math.random() * 1000), headline, subtitle, tone });
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      setBurst({ id, headline, subtitle, tone });
       if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
       burstTimerRef.current = setTimeout(() => setBurst(null), 1550);
+
+      setTvLastCelebration({
+        id,
+        headline,
+        subtitle,
+        tone,
+        timestamp: Date.now(),
+      });
+      if (pendingFeedbackRef.current) {
+        pendingFeedbackRef.current.burstHeadline = headline;
+        pendingFeedbackRef.current.burstSub = subtitle;
+        pendingFeedbackRef.current.burstTone = tone;
+      }
     },
     []
   );
@@ -464,6 +591,126 @@ export default function App() {
   const triggerShake = useCallback(() => {
     setShakeKey((k) => k + 1);
   }, []);
+
+  const beginFeedbackCycle = useCallback(() => {
+    pendingFeedbackRef.current = {
+      eventId: Date.now() + Math.floor(Math.random() * 10000),
+    };
+  }, []);
+
+  const emitImpact = useCallback((impact: DartImpactKind) => {
+    SoundFX.dartThud(impact);
+    if (pendingFeedbackRef.current) {
+      pendingFeedbackRef.current.dartImpact = impact;
+    }
+  }, []);
+
+  const emitCheer = useCallback((cheer: 'small' | 'big' | 'max') => {
+    SoundFX.crowdCheer(cheer);
+    if (pendingFeedbackRef.current) {
+      pendingFeedbackRef.current.cheer = cheer;
+    }
+  }, []);
+
+  const emitSfx = useCallback((sfx: NonNullable<LiveMatchEvent['sfx']>) => {
+    if (sfx === 'max180') SoundFX.max180();
+    else if (sfx === 'win') SoundFX.win();
+    else if (sfx === 'bust') SoundFX.bust();
+    else if (sfx === 'holeInOne') SoundFX.holeInOne();
+    else if (sfx === 'birdie') SoundFX.birdie();
+    else if (sfx === 'par') SoundFX.par();
+    else if (sfx === 'bogey') SoundFX.bogey();
+    if (pendingFeedbackRef.current) {
+      pendingFeedbackRef.current.sfx = sfx;
+    }
+  }, []);
+
+  const emitScoreVoice = useCallback((points: number) => {
+    VoiceCaller.announceScore(points);
+    if (pendingFeedbackRef.current) {
+      pendingFeedbackRef.current.scoreVal = points;
+      pendingFeedbackRef.current.voicePriority = points >= 140 ? 'high' : 'normal';
+    }
+  }, []);
+
+  const emitCalloutVoice = useCallback(
+    (phrase: string, priority: 'normal' | 'high' = 'normal', clipKey?: string | null) => {
+      VoiceCaller.announceCallout(phrase, priority, clipKey);
+      if (pendingFeedbackRef.current) {
+        pendingFeedbackRef.current.voiceText = phrase;
+        pendingFeedbackRef.current.voicePriority = priority;
+        pendingFeedbackRef.current.voiceClipKey = clipKey;
+      }
+    },
+    []
+  );
+
+  const emitBustVoice = useCallback((resetScore: number) => {
+    VoiceCaller.announceBust(resetScore);
+    if (pendingFeedbackRef.current) {
+      pendingFeedbackRef.current.voiceText = `Bust! No score! Back to ${resetScore}.`;
+      pendingFeedbackRef.current.voicePriority = 'high';
+      pendingFeedbackRef.current.voiceClipKey = 'bust';
+    }
+  }, []);
+
+  const emitLegWonVoice = useCallback((playerName: string, checkoutScore?: number) => {
+    VoiceCaller.announceLegWon(playerName, checkoutScore);
+    if (pendingFeedbackRef.current) {
+      pendingFeedbackRef.current.voiceText =
+        checkoutScore && checkoutScore >= 100
+          ? `Game shot! Brilliant ${checkoutScore} checkout by ${playerName}!`
+          : `Game shot! ${playerName} takes the leg!`;
+      pendingFeedbackRef.current.voicePriority = 'high';
+      pendingFeedbackRef.current.voiceClipKey = 'leg_won';
+    }
+  }, []);
+
+  const emitSetWonVoice = useCallback((playerName: string) => {
+    VoiceCaller.announceSetWon(playerName);
+    if (pendingFeedbackRef.current) {
+      pendingFeedbackRef.current.voiceText = `Game shot, and the set! ${playerName}!`;
+      pendingFeedbackRef.current.voicePriority = 'high';
+      pendingFeedbackRef.current.voiceClipKey = 'set_won';
+    }
+  }, []);
+
+  const consumeFeedbackAsEvent = useCallback(
+    (kind: LiveMatchEvent['kind'] = 'dart'): LiveMatchEvent | null => {
+      const fb = pendingFeedbackRef.current;
+      pendingFeedbackRef.current = null;
+      if (!fb) return null;
+
+      const now = Date.now();
+      setTvLastDartEvent({
+        id: fb.eventId,
+        dartImpact: fb.dartImpact,
+        cheer: fb.cheer,
+        sfx: fb.sfx,
+        voiceText: fb.voiceText,
+        voicePriority: fb.voicePriority,
+        voiceClipKey: fb.voiceClipKey,
+        scoreVal: fb.scoreVal,
+        timestamp: now,
+      });
+
+      return {
+        id: fb.eventId,
+        kind,
+        dartImpact: fb.dartImpact,
+        cheer: fb.cheer,
+        sfx: fb.sfx,
+        voiceText: fb.voiceText,
+        voicePriority: fb.voicePriority,
+        voiceClipKey: fb.voiceClipKey,
+        scoreVal: fb.scoreVal,
+        burstHeadline: fb.burstHeadline,
+        burstSub: fb.burstSub,
+        burstTone: fb.burstTone,
+      };
+    },
+    []
+  );
 
   const handleDeletePracticeSession = useCallback(
     (id: string) => {
@@ -568,6 +815,7 @@ export default function App() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+      if (firestoreTvTimerRef.current) clearTimeout(firestoreTvTimerRef.current);
     };
   }, []);
 
@@ -724,7 +972,7 @@ export default function App() {
     persistActiveMatch(match);
   }, [match]);
 
-  // Broadcast live scoreboard state to same-browser tabs & Express TV relay
+  // Broadcast live scoreboard state to same-browser tabs, Express TV relay, & in-app Firestore TV rooms
   useEffect(() => {
     if (isTvStandalone) {
       let active = true;
@@ -779,9 +1027,14 @@ export default function App() {
       };
     }
 
-    if (typeof BroadcastChannel !== 'undefined' && !tvChannelRef.current) {
+    if (tvWatchRoomCode !== null) {
+      return;
+    }
+
+    if (typeof BroadcastChannel !== 'undefined') {
       try {
-        tvChannelRef.current = new BroadcastChannel(`wicksy_darts_tv_${tvRoom}`);
+        tvChannelRef.current?.close();
+        tvChannelRef.current = new BroadcastChannel(`wicksy_darts_tv_${effectiveTvRoom}`);
       } catch {
         // ignore
       }
@@ -804,8 +1057,10 @@ export default function App() {
     const payload: TvCastPayload = {
       updatedAt: Date.now(),
       label,
-      match: match ? { ...match, undoStack: [] } : null,
+      match: match ? stripMatchForSync(match) : null,
       recentWinner: tvRecentWinner,
+      celebration: tvLastCelebration,
+      dartEvent: tvLastDartEvent,
     };
 
     try {
@@ -816,7 +1071,7 @@ export default function App() {
 
     if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
     tvSyncTimerRef.current = setTimeout(() => {
-      fetch(`./api/tv-state?room=${encodeURIComponent(tvRoom)}`, {
+      fetch(`./api/tv-state?room=${encodeURIComponent(effectiveTvRoom)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -826,12 +1081,102 @@ export default function App() {
           if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
         })
         .catch(() => {});
-    }, 180);
+    }, 140);
+
+    const shouldPublishFirestore =
+      effectiveTvRoom.length >= 4 &&
+      (Boolean(match) ||
+        Boolean(tvRecentWinner) ||
+        castModalOpen ||
+        (isClubMode && Boolean(activeClubId)) ||
+        tvPublishedOnceRef.current);
+
+    if (shouldPublishFirestore) {
+      if (firestoreTvTimerRef.current) clearTimeout(firestoreTvTimerRef.current);
+      firestoreTvTimerRef.current = setTimeout(() => {
+        tvPublishedOnceRef.current = Boolean(match || tvRecentWinner);
+        void publishTvCastRoomState({
+          roomCode: effectiveTvRoom,
+          hostDeviceId: deviceIdRef.current,
+          label,
+          match,
+          recentWinner: tvRecentWinner,
+          celebration: tvLastCelebration,
+          dartEvent: tvLastDartEvent,
+        }).catch(() => {
+          // Non-fatal if offline; local relay continues seamlessly
+        });
+      }, 180);
+    }
 
     return () => {
       if (tvSyncTimerRef.current) clearTimeout(tvSyncTimerRef.current);
+      if (firestoreTvTimerRef.current) clearTimeout(firestoreTvTimerRef.current);
     };
-  }, [isTvStandalone, match, tvRecentWinner, tvRoom]);
+  }, [
+    isTvStandalone,
+    tvWatchRoomCode,
+    match,
+    tvRecentWinner,
+    tvLastCelebration,
+    tvLastDartEvent,
+    tvRoom,
+    effectiveTvRoom,
+    castModalOpen,
+    isClubMode,
+    activeClubId,
+  ]);
+
+  // Subscribe host's TV room viewers count from Firestore
+  useEffect(() => {
+    if (isTvStandalone || tvWatchRoomCode !== null || effectiveTvRoom.length < 4) {
+      setHostTvDoc(null);
+      return;
+    }
+    if (!match && !castModalOpen && !(isClubMode && activeClubId)) {
+      return;
+    }
+    const unsub = subscribeTvCastRoom(
+      effectiveTvRoom,
+      (docData) => setHostTvDoc(docData),
+      () => {}
+    );
+    return () => unsub();
+  }, [isTvStandalone, tvWatchRoomCode, effectiveTvRoom, match, castModalOpen, isClubMode, activeClubId]);
+
+  // Watch remote TV room in-app (or standalone browser) via Firestore + periodic viewer heartbeat
+  useEffect(() => {
+    const watchCode = isTvStandalone
+      ? tvRoom
+      : tvOverlayOpen && tvWatchRoomCode
+        ? normalizeRoomCode(tvWatchRoomCode)
+        : '';
+    if (!watchCode || watchCode.length < 4) {
+      setRemoteTvDoc(null);
+      return;
+    }
+
+    const unsub = subscribeTvCastRoom(
+      watchCode,
+      (docData) => setRemoteTvDoc(docData),
+      () => {}
+    );
+
+    const ping = () => {
+      void sendTvViewerHeartbeat({
+        roomCode: watchCode,
+        deviceId: deviceIdRef.current,
+        deviceName: isTvStandalone ? 'TV Display' : getSavedDeviceName(),
+      }).catch(() => {});
+    };
+    ping();
+    const timer = setInterval(ping, 25_000);
+
+    return () => {
+      unsub();
+      clearInterval(timer);
+    };
+  }, [isTvStandalone, tvRoom, tvOverlayOpen, tvWatchRoomCode]);
 
   // Keep Android display awake during active matches when enabled
   useWakeLock(Boolean(!isTvStandalone && match && settings.keepScreenAwake));
@@ -899,222 +1244,262 @@ export default function App() {
       extraStatsFn: ((dbP: PlayerProfile, mp: MatchState['players'][number]) => void) | null,
       perPlayerStatsMap: Record<string, any>,
       scoreboardRows: HistoryScoreboardRow[],
-      scoreWormSeries?: Array<{ id?: string; name: string; color: string; scoreHistory: number[] }>
+      scoreWormSeries?: Array<{ id?: string; name: string; color: string; scoreHistory: number[] }>,
+      opts?: { skipLivePush?: boolean }
     ) => {
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
       SoundFX.win();
       VoiceCaller.announceMatchWon(winner.name);
 
+      const pendingWinEv = consumeFeedbackAsEvent('win');
+      const winEventId = pendingWinEv?.id ?? Date.now() + Math.floor(Math.random() * 10000);
+      const winVoicePhrase = `Game shot, and the match! ${winner.name} wins!`;
+      const winLiveEv: LiveMatchEvent = {
+        id: winEventId,
+        kind: 'win',
+        dartImpact: pendingWinEv?.dartImpact,
+        cheer: pendingWinEv?.cheer ?? 'max',
+        sfx: 'win',
+        voiceText: winVoicePhrase,
+        voicePriority: 'high',
+        voiceClipKey: 'match_won',
+        burstHeadline: pendingWinEv?.burstHeadline,
+        burstSub: pendingWinEv?.burstSub,
+        burstTone: pendingWinEv?.burstTone,
+      };
+      setTvLastDartEvent({
+        id: winEventId,
+        dartImpact: winLiveEv.dartImpact,
+        cheer: 'max',
+        sfx: 'win',
+        voiceText: winVoicePhrase,
+        voicePriority: 'high',
+        voiceClipKey: 'match_won',
+        timestamp: Date.now(),
+      });
+
+      const activeLive = liveRoomRef.current;
+      const isLiveGuest = Boolean(activeLive && activeLive.hostDeviceId !== deviceIdRef.current);
+
       const prevSavedGames = savedGamesRef.current;
       const prevPlayers = playersRef.current;
       const prevHistory = historyRef.current;
       const prevTournament = tournamentRef.current;
-
-      // Remove from saved games if it was saved earlier
-      const nextSaved = prevSavedGames.filter((g) => g.id !== finishedMatch._saveId);
-      setSavedGames(nextSaved);
-      persistSavedGames(nextSaved);
-      persistActiveMatch(null);
-
-      // Update player career stats (handles both individual players & 2v2 shared teams)
-      const playerHeatmapsSnapshot: Record<string, any> = {};
-      const nextPlayers = playersRef.current.map((p) => {
-        const directMp = finishedMatch.players.find((pl) => pl.id === p.id);
-        const teamMp = !directMp
-          ? finishedMatch.players.find((pl) =>
-              pl.teamMembers?.some((tm) => tm.id === p.id && !tm.isCpu)
-            )
-          : undefined;
-        const mp = directMp || teamMp;
-        if (!mp || (directMp && directMp.isCpu)) return p;
-
-        const clone: PlayerProfile = JSON.parse(JSON.stringify(p));
-        ensurePlayerSchema(clone);
-        clone.gamesPlayed = (clone.gamesPlayed || 0) + 1;
-        if (mp.id === winner.id) {
-          clone.wins = (clone.wins || 0) + 1;
-        }
-        const memberHm = teamMp
-          ? teamMp.teamMembers?.find((tm) => tm.id === p.id)?.hitMap ?? null
-          : mp.hitMap;
-        if (isHeatmapMode(finishedMatch.mode) && memberHm && (memberHm.totalDarts || 0) > 0) {
-          playerHeatmapsSnapshot[p.id] = JSON.parse(JSON.stringify(memberHm));
-          if (finishedMatch.mode === 'x01') {
-            clone.stats.heatmap = mergeHitMaps(clone.stats.heatmap, memberHm);
-          } else {
-            clone.stats.heatmapsByMode = clone.stats.heatmapsByMode ?? {};
-            const existingModeHm = clone.stats.heatmapsByMode[finishedMatch.mode] ?? createEmptyHitMap();
-            clone.stats.heatmapsByMode[finishedMatch.mode] = mergeHitMaps(existingModeHm, memberHm);
-          }
-        }
-        if (extraStatsFn && directMp) {
-          extraStatsFn(clone, directMp);
-        } else if (teamMp) {
-          const isWin = teamMp.id === winner.id;
-          if (finishedMatch.mode === 'x01') {
-            clone.stats.x01.overall.games += 1;
-            if (isWin) clone.stats.x01.overall.wins += 1;
-            const vb = clone.stats.x01.variants[finishedMatch.startScore];
-            if (vb) {
-              vb.games += 1;
-              if (isWin) vb.wins += 1;
-            }
-          } else if (finishedMatch.mode === 'cricket') {
-            clone.stats.cricket.games += 1;
-            if (isWin) clone.stats.cricket.wins += 1;
-          } else if (finishedMatch.mode === 'golf') {
-            clone.stats.golf.rounds += 1;
-            if (isWin) clone.stats.golf.wins += 1;
-          } else if (finishedMatch.mode === 'killer') {
-            clone.stats.killer.games += 1;
-            if (isWin) clone.stats.killer.wins += 1;
-          } else {
-            clone.stats.extraModes.games += 1;
-            if (isWin) clone.stats.extraModes.wins += 1;
-          }
-        }
-        return clone;
-      });
-      const clubModeNow = isClubModeRef.current && Boolean(activeClubIdRef.current);
-      if (!clubModeNow) {
-        setPlayers(nextPlayers);
-        persistPlayers(nextPlayers);
-      }
-
-      // Advance tournament if active
+      const wasTeamMode = Boolean(finishedMatch.players.some((pl) => pl.teamMembers?.length));
+      const newBadges: Array<{ playerName: string; title: string; tier: string }> = [];
       let hasNextTournamentMatch = false;
-      const t = tournamentRef.current;
-      if (t && t.activeMatchId && !t.champion) {
-        const nextT = advanceTournamentWithWinner(t, winner);
-        setTournament(nextT);
-        hasNextTournamentMatch = Boolean(!nextT.champion);
-      }
 
-      // Save match history record
-      let title = '';
-      let variant = '';
-      let subMode: number | null = null;
-      if (finishedMatch.mode === 'x01') {
-        if (finishedMatch.camdenClassic) {
-          title = buildCamdenTitle(finishedMatch.camdenYear || new Date().getFullYear());
-          variant = '501';
-          subMode = 501;
-        } else {
-          title = `${finishedMatch.startScore} ${finishedMatch.doubleOut ? 'DO' : 'SO'}`;
-          variant = String(finishedMatch.startScore);
-          subMode = finishedMatch.startScore;
-        }
-      } else if (finishedMatch.mode === 'cricket') {
-        title = 'Cricket';
-        variant = 'cricket';
-      } else if (finishedMatch.mode === 'golf') {
-        title =
-          finishedMatch.playoffMode !== 'regulation'
-            ? 'Darts Golf (Playoff)'
-            : 'Darts Golf (18H)';
-        variant = 'golf';
-        subMode = 18;
-      } else if (finishedMatch.mode === 'killer') {
-        title = 'Killer';
-        variant = 'killer';
-      } else if (finishedMatch.mode === 'bermuda') {
-        const isExt =
-          finishedMatch.bermudaVariant === 'extended' ||
-          finishedMatch.maxRounds > 12;
-        title = isExt ? 'Bermuda Triangle (1–20 & Bull)' : 'Bermuda Triangle (12–20 & Bull)';
-        variant = isExt ? 'bermuda_extended' : 'bermuda_classic';
-        subMode = isExt ? 25 : 12;
-      } else if (finishedMatch.mode === 'shanghai') {
-        const rounds = finishedMatch.maxRounds === 20 ? 20 : 7;
-        title = rounds === 20 ? 'Shanghai (1–20)' : 'Shanghai (1–7)';
-        variant = rounds === 20 ? 'shanghai_20' : 'shanghai_7';
-        subMode = rounds;
-      } else {
-        title = ALL_MODE_META[finishedMatch.mode].label;
-        variant = finishedMatch.mode;
-      }
+      if (!isLiveGuest) {
+        // Remove from saved games if it was saved earlier
+        const nextSaved = prevSavedGames.filter((g) => g.id !== finishedMatch._saveId);
+        setSavedGames(nextSaved);
+        persistSavedGames(nextSaved);
+        persistActiveMatch(null);
 
-      const entry: MatchHistoryItem = {
-        id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        timestamp: Date.now(),
-        mode: finishedMatch.mode,
-        variant,
-        subMode,
-        title,
-        winnerId: winner.id,
-        winnerName: winner.name,
-        participantIds: finishedMatch.players.flatMap((pl) =>
-          pl.teamMembers?.length
-            ? pl.teamMembers.filter((tm) => !tm.isCpu).map((tm) => tm.id)
-            : [pl.id]
-        ),
-        scoreboard: scoreboardRows,
-        perPlayerStats: perPlayerStatsMap,
-        playerHeatmaps: isHeatmapMode(finishedMatch.mode) ? playerHeatmapsSnapshot : {},
-        scoreWormSeries: scoreWormSeries ?? [],
-        summary: summaryText,
-        hasCpu: finishedMatch.players.some(
-          (pl) => pl.isCpu || Boolean(pl.teamMembers?.some((tm) => tm.isCpu))
-        ),
-        date: new Date().toLocaleDateString(undefined, {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-        ...(finishedMatch.mode === 'x01' && finishedMatch.camdenClassic
-          ? {
-              camdenClassic: true,
-              camdenYear: finishedMatch.camdenYear || new Date().getFullYear(),
-              camdenBull25Allowed: Boolean(finishedMatch.camdenBull25Allowed),
+        // Update player career stats (handles both individual players & 2v2 shared teams)
+        const playerHeatmapsSnapshot: Record<string, any> = {};
+        const nextPlayers = playersRef.current.map((p) => {
+          const directMp = finishedMatch.players.find((pl) => pl.id === p.id);
+          const teamMp = !directMp
+            ? finishedMatch.players.find((pl) =>
+                pl.teamMembers?.some((tm) => tm.id === p.id && !tm.isCpu)
+              )
+            : undefined;
+          const mp = directMp || teamMp;
+          if (!mp || (directMp && directMp.isCpu)) return p;
+
+          const clone: PlayerProfile = JSON.parse(JSON.stringify(p));
+          ensurePlayerSchema(clone);
+          clone.gamesPlayed = (clone.gamesPlayed || 0) + 1;
+          if (mp.id === winner.id) {
+            clone.wins = (clone.wins || 0) + 1;
+          }
+          const memberHm = teamMp
+            ? teamMp.teamMembers?.find((tm) => tm.id === p.id)?.hitMap ?? null
+            : mp.hitMap;
+          if (isHeatmapMode(finishedMatch.mode) && memberHm && (memberHm.totalDarts || 0) > 0) {
+            playerHeatmapsSnapshot[p.id] = JSON.parse(JSON.stringify(memberHm));
+            if (finishedMatch.mode === 'x01') {
+              clone.stats.heatmap = mergeHitMaps(clone.stats.heatmap, memberHm);
+            } else {
+              clone.stats.heatmapsByMode = clone.stats.heatmapsByMode ?? {};
+              const existingModeHm =
+                clone.stats.heatmapsByMode[finishedMatch.mode] ?? createEmptyHitMap();
+              clone.stats.heatmapsByMode[finishedMatch.mode] = mergeHitMaps(
+                existingModeHm,
+                memberHm
+              );
             }
-          : {}),
-      };
+          }
+          if (extraStatsFn && directMp) {
+            extraStatsFn(clone, directMp);
+          } else if (teamMp) {
+            const isWin = teamMp.id === winner.id;
+            if (finishedMatch.mode === 'x01') {
+              clone.stats.x01.overall.games += 1;
+              if (isWin) clone.stats.x01.overall.wins += 1;
+              const vb = clone.stats.x01.variants[finishedMatch.startScore];
+              if (vb) {
+                vb.games += 1;
+                if (isWin) vb.wins += 1;
+              }
+            } else if (finishedMatch.mode === 'cricket') {
+              clone.stats.cricket.games += 1;
+              if (isWin) clone.stats.cricket.wins += 1;
+            } else if (finishedMatch.mode === 'golf') {
+              clone.stats.golf.rounds += 1;
+              if (isWin) clone.stats.golf.wins += 1;
+            } else if (finishedMatch.mode === 'killer') {
+              clone.stats.killer.games += 1;
+              if (isWin) clone.stats.killer.wins += 1;
+            } else {
+              clone.stats.extraModes.games += 1;
+              if (isWin) clone.stats.extraModes.wins += 1;
+            }
+          }
+          return clone;
+        });
+        const clubModeNow = isClubModeRef.current && Boolean(activeClubIdRef.current);
+        if (!clubModeNow) {
+          setPlayers(nextPlayers);
+          persistPlayers(nextPlayers);
+        }
 
-      const nextHistory = [entry, ...historyRef.current].slice(0, 300);
-      const clubIdForRollback =
-        clubModeNow && activeClubIdRef.current ? activeClubIdRef.current : null;
-      const rollbackRecord: NonNullable<typeof lastFinishRollbackRef.current> = {
-        historyEntryId: entry.id,
-        prevPlayers,
-        prevHistory,
-        prevSavedGames,
-        prevTournament,
-        clubId: clubIdForRollback,
-        uploadPromise: null,
-        cancelled: false,
-      };
-      if (clubIdForRollback) {
-        rollbackRecord.uploadPromise = uploadClubMatch(
-          clubIdForRollback,
-          deviceIdRef.current,
-          entry
-        ).catch((err) => {
-          console.error('Club match sync failed:', err);
-          if (rollbackRecord.cancelled) return;
+        // Advance tournament if active
+        const t = tournamentRef.current;
+        if (t && t.activeMatchId && !t.champion) {
+          const nextT = advanceTournamentWithWinner(t, winner);
+          setTournament(nextT);
+          hasNextTournamentMatch = Boolean(!nextT.champion);
+        }
+
+        // Save match history record
+        let title = '';
+        let variant = '';
+        let subMode: number | null = null;
+        if (finishedMatch.mode === 'x01') {
+          if (finishedMatch.camdenClassic) {
+            title = buildCamdenTitle(finishedMatch.camdenYear || new Date().getFullYear());
+            variant = '501';
+            subMode = 501;
+          } else {
+            title = `${finishedMatch.startScore} ${finishedMatch.doubleOut ? 'DO' : 'SO'}`;
+            variant = String(finishedMatch.startScore);
+            subMode = finishedMatch.startScore;
+          }
+        } else if (finishedMatch.mode === 'cricket') {
+          title = 'Cricket';
+          variant = 'cricket';
+        } else if (finishedMatch.mode === 'golf') {
+          title =
+            finishedMatch.playoffMode !== 'regulation'
+              ? 'Darts Golf (Playoff)'
+              : 'Darts Golf (18H)';
+          variant = 'golf';
+          subMode = 18;
+        } else if (finishedMatch.mode === 'killer') {
+          title = 'Killer';
+          variant = 'killer';
+        } else if (finishedMatch.mode === 'bermuda') {
+          const isExt =
+            finishedMatch.bermudaVariant === 'extended' || finishedMatch.maxRounds > 12;
+          title = isExt ? 'Bermuda Triangle (1–20 & Bull)' : 'Bermuda Triangle (12–20 & Bull)';
+          variant = isExt ? 'bermuda_extended' : 'bermuda_classic';
+          subMode = isExt ? 25 : 12;
+        } else if (finishedMatch.mode === 'shanghai') {
+          const rounds = finishedMatch.maxRounds === 20 ? 20 : 7;
+          title = rounds === 20 ? 'Shanghai (1–20)' : 'Shanghai (1–7)';
+          variant = rounds === 20 ? 'shanghai_20' : 'shanghai_7';
+          subMode = rounds;
+        } else {
+          title = ALL_MODE_META[finishedMatch.mode].label;
+          variant = finishedMatch.mode;
+        }
+
+        const entry: MatchHistoryItem = {
+          id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          mode: finishedMatch.mode,
+          variant,
+          subMode,
+          title,
+          winnerId: winner.id,
+          winnerName: winner.name,
+          participantIds: finishedMatch.players.flatMap((pl) =>
+            pl.teamMembers?.length
+              ? pl.teamMembers.filter((tm) => !tm.isCpu).map((tm) => tm.id)
+              : [pl.id]
+          ),
+          scoreboard: scoreboardRows,
+          perPlayerStats: perPlayerStatsMap,
+          playerHeatmaps: isHeatmapMode(finishedMatch.mode) ? playerHeatmapsSnapshot : {},
+          scoreWormSeries: scoreWormSeries ?? [],
+          summary: summaryText,
+          hasCpu: finishedMatch.players.some(
+            (pl) => pl.isCpu || Boolean(pl.teamMembers?.some((tm) => tm.isCpu))
+          ),
+          date: new Date().toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          ...(finishedMatch.mode === 'x01' && finishedMatch.camdenClassic
+            ? {
+                camdenClassic: true,
+                camdenYear: finishedMatch.camdenYear || new Date().getFullYear(),
+                camdenBull25Allowed: Boolean(finishedMatch.camdenBull25Allowed),
+              }
+            : {}),
+        };
+
+        const nextHistory = [entry, ...historyRef.current].slice(0, 300);
+        const clubIdForRollback =
+          clubModeNow && activeClubIdRef.current ? activeClubIdRef.current : null;
+        const rollbackRecord: NonNullable<typeof lastFinishRollbackRef.current> = {
+          historyEntryId: entry.id,
+          prevPlayers,
+          prevHistory,
+          prevSavedGames,
+          prevTournament,
+          clubId: clubIdForRollback,
+          uploadPromise: null,
+          cancelled: false,
+        };
+        if (clubIdForRollback) {
+          rollbackRecord.uploadPromise = uploadClubMatch(
+            clubIdForRollback,
+            deviceIdRef.current,
+            entry
+          ).catch((err) => {
+            console.error('Club match sync failed:', err);
+            if (rollbackRecord.cancelled) return;
+            setHistory(nextHistory);
+            persistHistory(nextHistory);
+            showToast('Match saved locally; club sync failed', true);
+          });
+        } else {
           setHistory(nextHistory);
           persistHistory(nextHistory);
-          showToast('Match saved locally; club sync failed', true);
+        }
+
+        lastFinishRollbackRef.current = rollbackRecord;
+
+        // Compute newly unlocked achievement badges across human participants
+        nextPlayers.forEach((afterP) => {
+          const beforeP = prevPlayers.find((bp) => bp.id === afterP.id);
+          if (!beforeP) return;
+          const earned = getNewlyUnlockedBadges(beforeP, afterP, prevHistory, nextHistory);
+          earned.forEach((b) => {
+            newBadges.push({ playerName: afterP.name, title: b.title, tier: b.tier });
+          });
         });
       } else {
-        setHistory(nextHistory);
-        persistHistory(nextHistory);
+        persistActiveMatch(null);
       }
 
-      lastFinishRollbackRef.current = rollbackRecord;
-
-      // Compute newly unlocked achievement badges across human participants
-      const newBadges: Array<{ playerName: string; title: string; tier: string }> = [];
-      nextPlayers.forEach((afterP) => {
-        const beforeP = prevPlayers.find((bp) => bp.id === afterP.id);
-        if (!beforeP) return;
-        const earned = getNewlyUnlockedBadges(beforeP, afterP, prevHistory, nextHistory);
-        earned.forEach((b) => {
-          newBadges.push({ playerName: afterP.name, title: b.title, tier: b.tier });
-        });
-      });
-
-      const wasTeamMode = Boolean(finishedMatch.players.some((pl) => pl.teamMembers?.length));
+      const finishedState: MatchState = { ...finishedMatch, _finished: true };
+      liveUndoStackRef.current = [...finishedState.undoStack];
       setTvRecentWinner({
         name: winner.name,
         color: winner.color,
@@ -1124,27 +1509,410 @@ export default function App() {
             ? buildCamdenTitle(finishedMatch.camdenYear || new Date().getFullYear())
             : ALL_MODE_META[finishedMatch.mode].label,
       });
-      setMatch({ ...finishedMatch, _finished: true });
+      setMatch(finishedState);
       setVictory({
         winner,
         summaryText,
         hasNextTournamentMatch,
         newBadges: newBadges.length > 0 ? newBadges : undefined,
         lastMode: finishedMatch.mode,
-        playerOrderIds: lastMatchOrderRef.current.length > 0
-          ? [...lastMatchOrderRef.current]
-          : finishedMatch.players.flatMap((pl) =>
-              pl.teamMembers?.length
-                ? pl.teamMembers.filter((tm) => !tm.isCpu).map((tm) => tm.id)
-                : pl.isCpu
-                  ? []
-                  : [pl.id]
-            ),
+        playerOrderIds:
+          lastMatchOrderRef.current.length > 0
+            ? [...lastMatchOrderRef.current]
+            : finishedMatch.players.flatMap((pl) =>
+                pl.teamMembers?.length
+                  ? pl.teamMembers.filter((tm) => !tm.isCpu).map((tm) => tm.id)
+                  : pl.isCpu
+                    ? []
+                    : [pl.id]
+              ),
         wasTeamMode,
       });
+
+      if (activeLive && !opts?.skipLivePush) {
+        const nextVersion = Math.max(liveVersionRef.current + 1, activeLive.version + 1);
+        liveVersionRef.current = nextVersion;
+        recordedLiveFinishKeyRef.current = `${activeLive.roomCode}:${nextVersion}`;
+        lastReplayedLiveEventIdRef.current = winLiveEv.id;
+        void pushLiveMatchUpdate({
+          roomCode: activeLive.roomCode,
+          version: nextVersion,
+          match: finishedState,
+          status: 'finished',
+          updatedBy: deviceIdRef.current,
+          updatedByName: getSavedDeviceName(),
+          event: winLiveEv,
+          winnerSummary: {
+            winnerId: winner.id,
+            winnerName: winner.name,
+            winnerColor: winner.color,
+            summaryText,
+            lastMode: finishedMatch.mode,
+            wasTeamMode,
+          },
+        }).catch((err) => {
+          console.warn('Live room finish sync failed:', err);
+        });
+      }
+    },
+    [consumeFeedbackAsEvent, showToast]
+  );
+
+  const finishMatchAndSaveRef = useRef(finishMatchAndSave);
+  finishMatchAndSaveRef.current = finishMatchAndSave;
+
+  // Subscribe to Live Multi-Phone Match Room
+  useEffect(() => {
+    if (isTvStandalone || !liveRoomCode) {
+      setLiveRoom(null);
+      return;
+    }
+    hasAppliedLiveInitialRef.current = false;
+
+    const unsub = subscribeLiveMatchRoom(
+      liveRoomCode,
+      (data) => {
+        if (!data) {
+          showToast('Live match room closed', true);
+          setLiveRoom(null);
+          setLiveRoomCode('');
+          return;
+        }
+        setLiveRoom(data);
+
+        const isInitialSnap = !hasAppliedLiveInitialRef.current;
+        hasAppliedLiveInitialRef.current = true;
+
+        if (!isInitialSnap && data.version <= liveVersionRef.current) {
+          return;
+        }
+        liveVersionRef.current = Math.max(liveVersionRef.current, data.version);
+
+        if (data.lastEvent?.kind === 'rematch') {
+          liveUndoStackRef.current = [];
+        } else if (data.lastEvent?.kind === 'undo') {
+          if (liveUndoStackRef.current.length > 0) {
+            liveUndoStackRef.current = liveUndoStackRef.current.slice(0, -1);
+          }
+        } else if (
+          !isInitialSnap &&
+          matchRef.current &&
+          !matchRef.current._finished &&
+          data.lastUpdatedBy !== deviceIdRef.current
+        ) {
+          const prevSnap = JSON.stringify(stripMatchForSync(matchRef.current));
+          const updatedStack = [...liveUndoStackRef.current, prevSnap];
+          liveUndoStackRef.current =
+            updatedStack.length > 50 ? updatedStack.slice(updatedStack.length - 50) : updatedStack;
+        }
+
+        const hydrated: MatchState = {
+          ...(data.matchState as MatchState),
+          undoStack: [...liveUndoStackRef.current],
+          _finished: data.status === 'finished',
+        };
+
+        const ev = data.lastEvent;
+        if (
+          !isInitialSnap &&
+          ev &&
+          ev.id &&
+          ev.id !== lastReplayedLiveEventIdRef.current &&
+          data.lastUpdatedBy !== deviceIdRef.current
+        ) {
+          lastReplayedLiveEventIdRef.current = ev.id;
+          if (ev.kind === 'rematch') {
+            SoundFX.tap();
+            showToast('Host started a rematch!');
+          } else if (ev.kind === 'undo') {
+            SoundFX.tap();
+            VoiceCaller.clear();
+          } else {
+            const hostWillRunFinishSave =
+              data.status === 'finished' &&
+              data.hostDeviceId === deviceIdRef.current &&
+              Boolean(data.winnerSummary);
+
+            if (!hostWillRunFinishSave) {
+              if (ev.sfx === 'max180') SoundFX.max180();
+              else if (ev.sfx === 'win') SoundFX.win();
+              else if (ev.sfx === 'bust') SoundFX.bust();
+              else if (ev.sfx === 'holeInOne') SoundFX.holeInOne();
+              else if (ev.sfx === 'birdie') SoundFX.birdie();
+              else if (ev.sfx === 'par') SoundFX.par();
+              else if (ev.sfx === 'bogey') SoundFX.bogey();
+              else if (ev.dartImpact) SoundFX.dartThud(ev.dartImpact);
+
+              if (
+                ev.cheer &&
+                ev.sfx !== 'max180' &&
+                ev.sfx !== 'win' &&
+                ev.sfx !== 'holeInOne'
+              ) {
+                SoundFX.crowdCheer(ev.cheer);
+              }
+
+              if (typeof ev.scoreVal === 'number') {
+                VoiceCaller.announceScore(ev.scoreVal);
+              } else if (ev.voiceText) {
+                VoiceCaller.announceCallout(
+                  ev.voiceText,
+                  ev.voicePriority || 'normal',
+                  ev.voiceClipKey
+                );
+              }
+            }
+
+            if (ev.burstHeadline) {
+              triggerBurst(ev.burstHeadline, ev.burstSub, ev.burstTone || 'accent');
+            }
+            if (ev.sfx === 'bust' || ev.burstTone === 'danger') {
+              triggerShake();
+            }
+
+            setTvLastDartEvent({
+              id: ev.id,
+              dartImpact: ev.dartImpact,
+              cheer: ev.cheer,
+              sfx: ev.sfx,
+              voiceText: ev.voiceText,
+              voicePriority: ev.voicePriority,
+              voiceClipKey: ev.voiceClipKey,
+              scoreVal: ev.scoreVal,
+              timestamp: Date.now(),
+            });
+          }
+        }
+
+        if (data.status === 'active') {
+          lastFinishRollbackRef.current = null;
+          setVictory(null);
+          setTvRecentWinner(null);
+          setMatch(hydrated);
+        } else if (data.status === 'finished' && data.winnerSummary) {
+          const finishKey = `${data.roomCode}:${data.version}`;
+          const ws = data.winnerSummary;
+          if (
+            data.hostDeviceId === deviceIdRef.current &&
+            data.lastUpdatedBy !== deviceIdRef.current &&
+            recordedLiveFinishKeyRef.current !== finishKey
+          ) {
+            recordedLiveFinishKeyRef.current = finishKey;
+            const savePayload = buildRemoteFinishSavePayload(hydrated, ws);
+            finishMatchAndSaveRef.current(
+              hydrated,
+              { id: ws.winnerId, name: ws.winnerName, color: ws.winnerColor },
+              ws.summaryText,
+              savePayload.extraStatsFn,
+              savePayload.perPlayerStatsMap,
+              savePayload.scoreboardRows,
+              savePayload.scoreWormSeries,
+              { skipLivePush: true }
+            );
+          } else {
+            setMatch(hydrated);
+            setTvRecentWinner({
+              name: ws.winnerName,
+              color: ws.winnerColor,
+              summary: ws.summaryText,
+              mode:
+                hydrated.mode === 'x01' && hydrated.camdenClassic
+                  ? buildCamdenTitle(hydrated.camdenYear || new Date().getFullYear())
+                  : ALL_MODE_META[hydrated.mode].label,
+            });
+            setVictory({
+              winner: { id: ws.winnerId, name: ws.winnerName, color: ws.winnerColor },
+              summaryText: ws.summaryText,
+              hasNextTournamentMatch: false,
+              lastMode: ws.lastMode,
+              playerOrderIds: hydrated.players
+                .filter((pl) => !pl.isCpu)
+                .map((pl) => pl.id),
+              wasTeamMode: Boolean(ws.wasTeamMode),
+            });
+          }
+        }
+      },
+      (err) => {
+        console.warn('Live match subscription error:', err);
+        showToast('Live sync connection interrupted', true);
+      }
+    );
+
+    return () => {
+      unsub();
+    };
+  }, [isTvStandalone, liveRoomCode, showToast, triggerBurst, triggerShake]);
+
+  // Reset per-turn override whenever the active thrower changes
+  const activeTurnPlayerId = getMatchActiveTurnPlayerId(match);
+  useEffect(() => {
+    setLiveOverrideTurn(false);
+  }, [activeTurnPlayerId, match?.turnIndex, match?.players.length, liveRoomCode]);
+
+  const liveTurnGate = useMemo<{ locked: boolean; ownerLabel?: string }>(() => {
+    if (!liveRoom || !match || match._finished) return { locked: false };
+    if (liveOverrideTurn) return { locked: false };
+
+    const activePid = getMatchActiveTurnPlayerId(match);
+    if (!activePid) return { locked: false };
+
+    const mySeats = liveRoom.participants?.[deviceId]?.playerIds ?? [];
+    if (mySeats.length > 0 && !mySeats.includes(activePid)) {
+      const activePlayerName =
+        (match.mode === 'golf'
+          ? getGolfActivePlayers(match)[match.turnIndex]?.name
+          : match.players[match.turnIndex]?.name) || 'Another player';
+      return { locked: true, ownerLabel: activePlayerName };
+    }
+
+    if (mySeats.length === 0) {
+      const claimingPhone = Object.values(liveRoom.participants || {}).find(
+        (part) => part.deviceId !== deviceId && part.playerIds.includes(activePid)
+      );
+      if (claimingPhone) {
+        return { locked: true, ownerLabel: claimingPhone.deviceName };
+      }
+    }
+
+    return { locked: false };
+  }, [liveRoom, match, deviceId, liveOverrideTurn]);
+
+  const commitLocalAndLiveMatch = useCallback(
+    (next: MatchState) => {
+      liveUndoStackRef.current = [...next.undoStack];
+      setMatch(next);
+      const liveEv = consumeFeedbackAsEvent('dart');
+      const room = liveRoomRef.current;
+      if (room && liveRoomCodeRef.current) {
+        const nextVersion = Math.max(liveVersionRef.current + 1, room.version + 1);
+        liveVersionRef.current = nextVersion;
+        if (liveEv) {
+          lastReplayedLiveEventIdRef.current = liveEv.id;
+        }
+        void pushLiveMatchUpdate({
+          roomCode: room.roomCode,
+          version: nextVersion,
+          match: next,
+          status: 'active',
+          updatedBy: deviceIdRef.current,
+          updatedByName: getSavedDeviceName(),
+          event: liveEv,
+          winnerSummary: null,
+        }).catch((err) => {
+          console.warn('Live match sync push failed:', err);
+        });
+      }
+    },
+    [consumeFeedbackAsEvent]
+  );
+
+  // Live Multi-Phone Modal Actions
+  const handleHostCurrentMatch = useCallback(async () => {
+    const curr = matchRef.current;
+    if (!curr || curr._finished) {
+      showToast('Start a match first to host live', true);
+      return;
+    }
+    const defaultClaim =
+      settingsRef.current.defaultPlayerId &&
+      curr.players.some((p) => p.id === settingsRef.current.defaultPlayerId && !p.isCpu)
+        ? [settingsRef.current.defaultPlayerId]
+        : [];
+    const created = await createLiveMatchRoom({
+      match: curr,
+      deviceId: deviceIdRef.current,
+      deviceName: getSavedDeviceName(),
+      claimedPlayerIds: defaultClaim,
+    });
+    liveVersionRef.current = created.version;
+    liveUndoStackRef.current = [...curr.undoStack];
+    setLiveRoom(created);
+    setLiveRoomCode(created.roomCode);
+    showToast(`Live room ${created.roomCode} ready!`);
+  }, [showToast]);
+
+  const handleJoinLiveRoomByCode = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; error?: string }> => {
+      const code = normalizeRoomCode(rawCode);
+      if (code.length < 4) {
+        return { ok: false, error: 'Enter a 6-character room code.' };
+      }
+      try {
+        const room = await fetchLiveMatchRoom(code);
+        if (!room) {
+          return { ok: false, error: `No live room found for code ${code}.` };
+        }
+        const defaultClaim =
+          settingsRef.current.defaultPlayerId &&
+          room.matchState?.players?.some(
+            (p) => p.id === settingsRef.current.defaultPlayerId && !p.isCpu
+          )
+            ? [settingsRef.current.defaultPlayerId]
+            : [];
+        const updatedParticipants = await joinOrClaimLiveRoomSeats({
+          roomCode: room.roomCode,
+          currentParticipants: room.participants || {},
+          deviceId: deviceIdRef.current,
+          deviceName: getSavedDeviceName(),
+          playerIds: defaultClaim,
+        });
+        liveVersionRef.current = room.version;
+        liveUndoStackRef.current = [];
+        lastReplayedLiveEventIdRef.current = room.lastEvent?.id ?? 0;
+        setVictory(null);
+        setTvRecentWinner(null);
+        setLiveRoom({ ...room, participants: updatedParticipants });
+        setLiveRoomCode(room.roomCode);
+        showToast(`Joined live match · ${room.roomCode}`);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Could not connect to live room. Check internet.' };
+      }
     },
     [showToast]
   );
+
+  const handleUpdateMyLiveSeats = useCallback(
+    async (playerIds: string[]) => {
+      const room = liveRoomRef.current;
+      if (!room) return;
+      try {
+        const updatedParticipants = await joinOrClaimLiveRoomSeats({
+          roomCode: room.roomCode,
+          currentParticipants: room.participants || {},
+          deviceId: deviceIdRef.current,
+          deviceName: getSavedDeviceName(),
+          playerIds,
+        });
+        setLiveRoom((prev) => (prev ? { ...prev, participants: updatedParticipants } : prev));
+        setLiveOverrideTurn(false);
+        showToast(
+          playerIds.length === 0
+            ? 'This phone can score all players'
+            : `Claimed ${playerIds.length} player${playerIds.length === 1 ? '' : 's'} on this phone`
+        );
+      } catch {
+        showToast('Could not update player seat claim', true);
+      }
+    },
+    [showToast]
+  );
+
+  const handleLeaveLiveRoom = useCallback(() => {
+    const room = liveRoomRef.current;
+    const wasHost = Boolean(room && room.hostDeviceId === deviceIdRef.current);
+    setLiveRoomCode('');
+    setLiveRoom(null);
+    setLiveOverrideTurn(false);
+    if (room && !wasHost) {
+      setMatch(null);
+      setVictory(null);
+      showToast('Left live match');
+    } else if (room) {
+      showToast('Stopped live sync — continuing locally');
+    }
+  }, [showToast]);
 
   // Match Actions
   const startMatch = useCallback(
@@ -1161,9 +1929,80 @@ export default function App() {
         ? [...overridePlayerIds]
         : [...effectiveSetup.selectedPlayerIds];
       lastFinishRollbackRef.current = null;
+      liveUndoStackRef.current = [];
+      setLiveRoomCode('');
+      setLiveRoom(null);
+      setLiveOverrideTurn(false);
       setTvRecentWinner(null);
       setVictory(null);
       setMatch(created);
+
+      if (hostLiveOnStart && !overridePlayerIds && !overrideSetupPatch) {
+        const defaultClaim =
+          settingsRef.current.defaultPlayerId &&
+          created.players.some((p) => p.id === settingsRef.current.defaultPlayerId && !p.isCpu)
+            ? [settingsRef.current.defaultPlayerId]
+            : [];
+        void createLiveMatchRoom({
+          match: created,
+          deviceId: deviceIdRef.current,
+          deviceName: getSavedDeviceName(),
+          claimedPlayerIds: defaultClaim,
+        })
+          .then((room) => {
+            liveVersionRef.current = room.version;
+            setLiveRoom(room);
+            setLiveRoomCode(room.roomCode);
+            showToast(`Live room ${room.roomCode} started`);
+          })
+          .catch(() => {
+            showToast('Match started locally (live room offline)', true);
+          });
+      }
+    },
+    [setup, hostLiveOnStart, showToast]
+  );
+
+  const handleRematch = useCallback(
+    (overridePlayerIds?: string[]) => {
+      if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
+      VoiceCaller.clear();
+      const created = createMatchState(setup, playersRef.current, overridePlayerIds);
+      if ('error' in created) {
+        showToast(created.error, true);
+        return;
+      }
+      lastMatchOrderRef.current = overridePlayerIds
+        ? [...overridePlayerIds]
+        : [...setup.selectedPlayerIds];
+      lastFinishRollbackRef.current = null;
+      liveUndoStackRef.current = [];
+      setTvRecentWinner(null);
+      setVictory(null);
+
+      const room = liveRoomRef.current;
+      if (room && room.hostDeviceId === deviceIdRef.current) {
+        const nextVersion = Math.max(2, liveVersionRef.current + 1, room.version + 1);
+        liveVersionRef.current = nextVersion;
+        const evId = Date.now() + Math.floor(Math.random() * 10000);
+        lastReplayedLiveEventIdRef.current = evId;
+        setMatch(created);
+        void rematchLiveMatchRoom({
+          roomCode: room.roomCode,
+          nextVersion,
+          match: created,
+          hostDeviceId: deviceIdRef.current,
+          hostDeviceName: getSavedDeviceName(),
+          event: { id: evId, kind: 'rematch' },
+        }).catch(() => {
+          showToast('Rematch started locally; live sync failed', true);
+        });
+      } else {
+        setLiveRoomCode('');
+        setLiveRoom(null);
+        setLiveOverrideTurn(false);
+        setMatch(created);
+      }
     },
     [setup, showToast]
   );
@@ -1187,7 +2026,26 @@ export default function App() {
     const restored = JSON.parse(curr.undoStack[curr.undoStack.length - 1]) as MatchState;
     restored.undoStack = curr.undoStack.slice(0, -1);
     restored._finished = false;
+    liveUndoStackRef.current = [...restored.undoStack];
     setMatch(restored);
+
+    const room = liveRoomRef.current;
+    if (room && liveRoomCodeRef.current) {
+      const nextVersion = Math.max(liveVersionRef.current + 1, room.version + 1);
+      liveVersionRef.current = nextVersion;
+      const evId = Date.now() + Math.floor(Math.random() * 10000);
+      lastReplayedLiveEventIdRef.current = evId;
+      void pushLiveMatchUpdate({
+        roomCode: room.roomCode,
+        version: nextVersion,
+        match: restored,
+        status: 'active',
+        updatedBy: deviceIdRef.current,
+        updatedByName: getSavedDeviceName(),
+        event: { id: evId, kind: 'undo' },
+        winnerSummary: null,
+      }).catch(() => {});
+    }
   }, [showToast]);
 
   const handleUndoFinish = useCallback(() => {
@@ -1242,7 +2100,25 @@ export default function App() {
     const restored = JSON.parse(curr.undoStack[curr.undoStack.length - 1]) as MatchState;
     restored.undoStack = curr.undoStack.slice(0, -1);
     restored._finished = false;
+    liveUndoStackRef.current = [...restored.undoStack];
     setMatch(restored);
+
+    const room = liveRoomRef.current;
+    if (room && room.hostDeviceId === deviceIdRef.current) {
+      const nextVersion = Math.max(2, liveVersionRef.current + 1, room.version + 1);
+      liveVersionRef.current = nextVersion;
+      const evId = Date.now() + Math.floor(Math.random() * 10000);
+      lastReplayedLiveEventIdRef.current = evId;
+      void rematchLiveMatchRoom({
+        roomCode: room.roomCode,
+        nextVersion,
+        match: restored,
+        hostDeviceId: deviceIdRef.current,
+        hostDeviceName: getSavedDeviceName(),
+        event: { id: evId, kind: 'undo' },
+      }).catch(() => {});
+    }
+
     showToast('Last dart undone — back in game');
   }, [showToast]);
 
@@ -1258,6 +2134,7 @@ export default function App() {
       const curr = matchRef.current;
       if (!curr || curr.mode !== 'x01' || curr._finished) return;
 
+      beginFeedbackCycle();
       const next: X01MatchState = JSON.parse(JSON.stringify(curr));
       next.undoStack = pushSnapshot(curr);
 
@@ -1313,14 +2190,14 @@ export default function App() {
         if (turnTotal > p.bestTurn) p.bestTurn = turnTotal;
         if (turnTotal === 180) {
           p.c180 += 1;
-          SoundFX.max180();
+          emitSfx('max180');
           triggerBurst('180!', p.name, 'gold');
         } else if (turnTotal >= 140) {
           p.c140 += 1;
-          SoundFX.crowdCheer('big');
+          emitCheer('big');
         } else if (turnTotal >= 100) {
           p.c100 += 1;
-          SoundFX.crowdCheer('small');
+          emitCheer('small');
         } else if (turnTotal >= 60) p.c60 += 1;
 
         p.scoreHistory.push(p.score);
@@ -1337,7 +2214,7 @@ export default function App() {
         rotateTeamMember(p);
 
         if (!isBullHunt) {
-          VoiceCaller.announceScore(turnTotal);
+          emitScoreVoice(turnTotal);
         }
 
         next.currentDarts = [];
@@ -1347,7 +2224,7 @@ export default function App() {
         next.turnStartOpened = next.players[next.turnIndex].opened;
       };
 
-      const impactKind =
+      const impactKind: DartImpactKind =
         baseNum === 0
           ? 'miss'
           : baseNum === 25
@@ -1517,7 +2394,7 @@ export default function App() {
         next.multiplier = 1;
 
         if (isWinBull) {
-          SoundFX.win();
+          emitSfx('win');
           p.legsWon += 1;
           p.setsWon += 1;
           p.scoreHistory.push(0);
@@ -1550,11 +2427,11 @@ export default function App() {
           return;
         }
 
-        SoundFX.dartThud(impactKind);
+        emitImpact(impactKind);
         if (next.currentDarts.length === 3) {
           finishTurn(0);
         }
-        setMatch(next);
+        commitLocalAndLiveMatch(next);
         return;
       }
 
@@ -1564,10 +2441,10 @@ export default function App() {
           showToast(`${p.name} is in!`);
         } else {
           next.currentDarts.push({ label: `${label}(X)`, score: 0, mult, base: baseNum });
-          SoundFX.dartThud(impactKind);
+          emitImpact(impactKind);
           next.multiplier = 1;
           if (next.currentDarts.length === 3) finishTurn(0);
-          setMatch(next);
+          commitLocalAndLiveMatch(next);
           return;
         }
       }
@@ -1579,8 +2456,8 @@ export default function App() {
         (effectiveDoubleOut && newScore === 0 && !isDouble);
 
       if (isBust) {
-        SoundFX.bust();
-        VoiceCaller.announceBust(next.turnStartScore);
+        emitSfx('bust');
+        emitBustVoice(next.turnStartScore);
         triggerShake();
         triggerBurst('BUST', `${p.name} · Reset to ${next.turnStartScore}`, 'danger');
         p.busts += 1;
@@ -1611,7 +2488,7 @@ export default function App() {
         next.turnIndex = (next.turnIndex + 1) % next.players.length;
         next.turnStartScore = next.players[next.turnIndex].score;
         next.turnStartOpened = next.players[next.turnIndex].opened;
-        setMatch(next);
+        commitLocalAndLiveMatch(next);
         return;
       }
 
@@ -1635,7 +2512,7 @@ export default function App() {
           p.camdenBullUnlocked = true;
           p.camdenSingleOutDart = label;
           p.camdenSingleOutScore = turnTotal;
-          SoundFX.crowdCheer('big');
+          emitCheer('big');
           triggerBurst(
             'BULL HUNT!',
             `${p.name} cleared 251 · Hit ${next.camdenBull25Allowed ? '25 or Bull' : 'Bullseye'} to win!`,
@@ -1644,7 +2521,7 @@ export default function App() {
           if (next.currentDarts.length === 3) {
             finishTurn(turnTotal);
           }
-          setMatch(next);
+          commitLocalAndLiveMatch(next);
           return;
         }
 
@@ -1697,10 +2574,10 @@ export default function App() {
             next.turnIndex = (next.currentLeg + next.currentSet) % next.players.length;
             next.turnStartScore = next.players[next.turnIndex].score;
             next.turnStartOpened = next.players[next.turnIndex].opened;
-            SoundFX.win();
-            VoiceCaller.announceSetWon(p.name);
+            emitSfx('win');
+            emitSetWonVoice(p.name);
             triggerBurst('SET WON!', `${p.name} · Set ${next.currentSet}`, 'gold');
-            setMatch(next);
+            commitLocalAndLiveMatch(next);
             return;
           }
         } else {
@@ -1716,10 +2593,10 @@ export default function App() {
           next.turnIndex = next.currentLeg % next.players.length;
           next.turnStartScore = next.players[next.turnIndex].score;
           next.turnStartOpened = next.players[next.turnIndex].opened;
-          SoundFX.win();
-          VoiceCaller.announceLegWon(p.name, turnTotal);
+          emitSfx('win');
+          emitLegWonVoice(p.name, turnTotal);
           triggerBurst('LEG WON!', `${p.name} · Leg ${next.currentLeg}`, 'accent');
-          setMatch(next);
+          commitLocalAndLiveMatch(next);
           return;
         }
 
@@ -1727,15 +2604,29 @@ export default function App() {
         return;
       }
 
-      SoundFX.dartThud(impactKind);
+      emitImpact(impactKind);
 
       if (next.currentDarts.length === 3) {
         const turnTotal = next.currentDarts.reduce((s, d) => s + d.score, 0);
         finishTurn(turnTotal);
       }
-      setMatch(next);
+      commitLocalAndLiveMatch(next);
     },
-    [finishMatchAndSave, showToast, triggerBurst, triggerShake]
+    [
+      beginFeedbackCycle,
+      commitLocalAndLiveMatch,
+      emitBustVoice,
+      emitCheer,
+      emitImpact,
+      emitLegWonVoice,
+      emitScoreVoice,
+      emitSetWonVoice,
+      emitSfx,
+      finishMatchAndSave,
+      showToast,
+      triggerBurst,
+      triggerShake,
+    ]
   );
 
   // Cricket Handler
@@ -1749,6 +2640,7 @@ export default function App() {
         return;
       }
 
+      beginFeedbackCycle();
       const next: CricketMatchState = JSON.parse(JSON.stringify(curr));
       next.undoStack = pushSnapshot(curr);
 
@@ -1771,7 +2663,6 @@ export default function App() {
       }
 
       let scoredThisDart = 0;
-      let closedThisDart = false;
 
       if (target !== 0) {
         p.totalMarks += mult;
@@ -1786,7 +2677,6 @@ export default function App() {
         const totalNewMarks = currentMarks + mult;
         const scoringHits = Math.max(0, totalNewMarks - 3) - Math.max(0, currentMarks - 3);
         p.marks[target] = Math.min(3, totalNewMarks);
-        closedThisDart = currentMarks < 3 && p.marks[target] >= 3;
 
         const anyOpponentOpen = next.players.some(
           (opp, idx) => idx !== next.turnIndex && opp.marks[target] < 3
@@ -1798,7 +2688,7 @@ export default function App() {
       }
       next.turnPoints = (next.turnPoints || 0) + scoredThisDart;
 
-      const cricketImpact =
+      const cricketImpact: DartImpactKind =
         target === 0
           ? 'miss'
           : target === 25
@@ -1810,7 +2700,7 @@ export default function App() {
               : mult === 2
                 ? 'double'
                 : 'single';
-      SoundFX.dartThud(cricketImpact);
+      emitImpact(cricketImpact);
 
       next.currentDarts.push(label);
       next.multiplier = 1;
@@ -1886,17 +2776,25 @@ export default function App() {
           p.activeMemberIdx = ((p.activeMemberIdx ?? 0) + 1) % p.teamMembers.length;
         }
         if (turnPts > 0) {
-          VoiceCaller.announceScore(turnPts);
+          emitScoreVoice(turnPts);
         } else {
-          VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+          emitCalloutVoice('No score!', 'normal', 'no_score');
         }
         next.currentDarts = [];
         next.turnPoints = 0;
         next.turnIndex = (next.turnIndex + 1) % next.players.length;
       }
-      setMatch(next);
+      commitLocalAndLiveMatch(next);
     },
-    [finishMatchAndSave, showToast]
+    [
+      beginFeedbackCycle,
+      commitLocalAndLiveMatch,
+      emitCalloutVoice,
+      emitImpact,
+      emitScoreVoice,
+      finishMatchAndSave,
+      showToast,
+    ]
   );
 
   // Golf Handler
@@ -1923,7 +2821,7 @@ export default function App() {
 
       if (next.turnIndex < pool.length - 1) {
         next.turnIndex += 1;
-        setMatch(next);
+        commitLocalAndLiveMatch(next);
         return;
       }
 
@@ -1931,7 +2829,7 @@ export default function App() {
         if (next.currentHole < 18) {
           next.currentHole += 1;
           next.turnIndex = 0;
-          setMatch(next);
+          commitLocalAndLiveMatch(next);
           return;
         }
         const min18 = Math.min(...next.players.map((pl) => pl.totalStrokes));
@@ -1943,15 +2841,15 @@ export default function App() {
           next.contenderIds = tied18.map((pl) => pl.id);
           next.turnIndex = 0;
           showToast(`Tied at ${min18}! Playoff Holes 19 & 20.`);
-          VoiceCaller.announceCallout('Playoff! Holes 19 and 20!', 'high', 'playoff');
-          setMatch(next);
+          emitCalloutVoice('Playoff! Holes 19 and 20!', 'high', 'playoff');
+          commitLocalAndLiveMatch(next);
           return;
         }
       } else if (next.playoffMode === '19_20') {
         if (next.currentHole < 20) {
           next.currentHole += 1;
           next.turnIndex = 0;
-          setMatch(next);
+          commitLocalAndLiveMatch(next);
           return;
         }
         const min20 = Math.min(...pool.map((pl) => pl.totalStrokes));
@@ -1965,8 +2863,8 @@ export default function App() {
           });
           next.turnIndex = 0;
           showToast('Still tied! Sudden Death begins.');
-          VoiceCaller.announceCallout('Sudden death!', 'high', 'sudden_death');
-          setMatch(next);
+          emitCalloutVoice('Sudden death!', 'high', 'sudden_death');
+          commitLocalAndLiveMatch(next);
           return;
         }
       } else if (next.playoffMode === 'sudden_death') {
@@ -1980,12 +2878,12 @@ export default function App() {
           });
           next.turnIndex = 0;
           showToast(`Tied again! Sudden Death round #${next.suddenDeathRound}.`);
-          VoiceCaller.announceCallout(
+          emitCalloutVoice(
             `Sudden death, round ${next.suddenDeathRound}!`,
             'high',
             'sudden_death'
           );
-          setMatch(next);
+          commitLocalAndLiveMatch(next);
           return;
         }
       }
@@ -2065,69 +2963,71 @@ export default function App() {
         scoreboard
       );
     },
-    [finishMatchAndSave, showToast, triggerBurst]
+    [commitLocalAndLiveMatch, emitCalloutVoice, finishMatchAndSave, showToast, triggerBurst]
   );
 
   const handleGolfHoleResult = useCallback(
     (strokes: number) => {
       const curr = matchRef.current;
       if (!curr || curr.mode !== 'golf' || curr._finished) return;
+      beginFeedbackCycle();
       const next: GolfMatchState = JSON.parse(JSON.stringify(curr));
       next.undoStack = pushSnapshot(curr);
       if (strokes === 1) {
-        SoundFX.holeInOne();
-        VoiceCaller.announceCallout('Hole in one!', 'high', 'ace');
+        emitSfx('holeInOne');
+        emitCalloutVoice('Hole in one!', 'high', 'ace');
       } else if (strokes === 2) {
-        SoundFX.birdie();
-        VoiceCaller.announceCallout('Birdie!', 'normal', 'birdie');
+        emitSfx('birdie');
+        emitCalloutVoice('Birdie!', 'normal', 'birdie');
       } else if (strokes === 3) {
-        SoundFX.par();
-        VoiceCaller.announceCallout('Par', 'normal', 'par');
+        emitSfx('par');
+        emitCalloutVoice('Par', 'normal', 'par');
       } else {
-        SoundFX.bogey();
-        VoiceCaller.announceCallout('Double bogey', 'normal', 'double_bogey');
+        emitSfx('bogey');
+        emitCalloutVoice('Double bogey', 'normal', 'double_bogey');
       }
       applyGolfResult(next, strokes);
     },
-    [applyGolfResult]
+    [applyGolfResult, beginFeedbackCycle, emitCalloutVoice, emitSfx]
   );
 
   const handleGolfDart = useCallback(
     (code: 'D' | 'T' | 'S' | 'M') => {
       const curr = matchRef.current;
       if (!curr || curr.mode !== 'golf' || curr._finished) return;
+      beginFeedbackCycle();
       const next: GolfMatchState = JSON.parse(JSON.stringify(curr));
       next.undoStack = pushSnapshot(curr);
       next.currentDarts.push(code);
       if (code === 'D') {
-        SoundFX.holeInOne();
+        emitSfx('holeInOne');
       } else if (code === 'T') {
-        SoundFX.birdie();
+        emitSfx('birdie');
       } else if (code === 'S') {
-        SoundFX.par();
+        emitSfx('par');
       } else {
-        SoundFX.bogey();
+        emitSfx('bogey');
       }
 
       if (next.currentDarts.length === 3) {
         const strokeMap = { D: 1, T: 2, S: 3, M: 5 };
         const best = Math.min(...next.currentDarts.map((c) => strokeMap[c]));
         if (best === 1) {
-          VoiceCaller.announceCallout('Hole in one!', 'high', 'ace');
+          emitCalloutVoice('Hole in one!', 'high', 'ace');
         } else if (best === 2) {
-          VoiceCaller.announceCallout('Birdie!', 'normal', 'birdie');
+          emitCalloutVoice('Birdie!', 'normal', 'birdie');
         } else if (best === 3) {
-          VoiceCaller.announceCallout('Par', 'normal', 'par');
+          emitCalloutVoice('Par', 'normal', 'par');
         } else if (best === 5) {
-          VoiceCaller.announceCallout('Double bogey', 'normal', 'double_bogey');
+          emitCalloutVoice('Double bogey', 'normal', 'double_bogey');
         }
         next.currentDarts = [];
         applyGolfResult(next, best);
       } else {
-        setMatch(next);
+        commitLocalAndLiveMatch(next);
       }
     },
-    [applyGolfResult]
+    [applyGolfResult, beginFeedbackCycle, commitLocalAndLiveMatch, emitCalloutVoice, emitSfx]
   );
 
   // Killer Handler (FIXED from duplicate function name bug!)
@@ -2135,6 +3035,7 @@ export default function App() {
     (num: number, forcedMult?: 1 | 2 | 3) => {
       const curr = matchRef.current;
       if (!curr || curr.mode !== 'killer' || curr._finished) return;
+      beginFeedbackCycle();
       const next: KillerMatchState = JSON.parse(JSON.stringify(curr));
       next.undoStack = pushSnapshot(curr);
 
@@ -2159,16 +3060,16 @@ export default function App() {
               killerSubtitle = `${p.name} · +1 life`;
             }
             triggerBurst('KILLER!', killerSubtitle, 'gold');
-            SoundFX.dartThud('double');
-            SoundFX.crowdCheer('big');
+            emitImpact('double');
+            emitCheer('big');
           } else if (p.isKiller) {
             p.lives = Math.max(0, p.lives - 1);
             p.selfHits += 1;
-            SoundFX.bust();
+            emitSfx('bust');
             triggerShake();
             triggerBurst('-1 LIFE', `${p.name} · Own number`, 'danger');
           } else {
-            SoundFX.dartThud(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
+            emitImpact(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
           }
         } else {
           const rival = next.players.find((pl) => pl.targetNum === num && pl.lives > 0);
@@ -2178,19 +3079,19 @@ export default function App() {
             p.kills += wasAlive ? mult : 0;
             if (wasAlive && rival.lives === 0) {
               p.eliminations += 1;
-              SoundFX.win();
-              VoiceCaller.announceCallout(`${rival.name} is eliminated!`, 'high');
+              emitSfx('win');
+              emitCalloutVoice(`${rival.name} is eliminated!`, 'high');
               triggerBurst('ELIMINATED', `${rival.name} by ${p.name}`, 'danger');
             } else {
-              SoundFX.dartThud(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
+              emitImpact(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
               showToast(`${p.name} took ${mult} ${mult === 1 ? 'life' : 'lives'} from ${rival.name}`);
             }
           } else {
-            SoundFX.dartThud(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
+            emitImpact(mult === 3 ? 'triple' : mult === 2 ? 'double' : 'single');
           }
         }
       } else {
-        SoundFX.dartThud('miss');
+        emitImpact('miss');
       }
 
       next.multiplier = 1;
@@ -2255,7 +3156,7 @@ export default function App() {
           },
         ].slice(-40);
         if (next.currentDarts.length === 3 && next.currentDarts.every((d) => d === 'MISS')) {
-          VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+          emitCalloutVoice('No score!', 'normal', 'no_score');
         }
         next.currentDarts = [];
         let nextIdx = (next.turnIndex + 1) % next.players.length;
@@ -2266,9 +3167,20 @@ export default function App() {
         }
         next.turnIndex = nextIdx;
       }
-      setMatch(next);
+      commitLocalAndLiveMatch(next);
     },
-    [finishMatchAndSave, showToast, triggerBurst, triggerShake]
+    [
+      beginFeedbackCycle,
+      commitLocalAndLiveMatch,
+      emitCalloutVoice,
+      emitCheer,
+      emitImpact,
+      emitSfx,
+      finishMatchAndSave,
+      showToast,
+      triggerBurst,
+      triggerShake,
+    ]
   );
 
   // Extra Modes Finish helper
@@ -2367,6 +3279,7 @@ export default function App() {
         return;
       }
 
+      beginFeedbackCycle();
       const next: ExtraMatchState = JSON.parse(JSON.stringify(curr));
       next.undoStack = pushSnapshot(curr);
 
@@ -2380,7 +3293,6 @@ export default function App() {
       p.dartsThrown += 1;
       p.hitMap = recordDartToHitMap(p.hitMap ?? createEmptyHitMap(), num, mult);
 
-      const isExtraTurnEnd = next.currentDarts.length === 3;
       let extraTurnPoints = next.turnPoints || 0;
 
       if (next.mode === 'clock') {
@@ -2399,7 +3311,7 @@ export default function App() {
             if (mult === 2) p.doublesHit = (p.doublesHit || 0) + 1;
             if (mult === 3) p.triplesHit = (p.triplesHit || 0) + 1;
             if (num === 25 || p.clockStep > 25) {
-              VoiceCaller.announceCallout(
+              emitCalloutVoice(
                 mult === 2 ? 'Bullseye!' : 'Bull!',
                 'high',
                 mult === 2 ? 'bullseye' : 'bull'
@@ -2427,8 +3339,8 @@ export default function App() {
           ) {
             p.shanghaiWin = true;
             triggerBurst('SHANGHAI!', `${p.name} wins!`, 'gold');
-            SoundFX.max180();
-            VoiceCaller.announceCallout(`Shanghai! ${p.name} wins!`, 'high', 'shanghai');
+            emitSfx('max180');
+            emitCalloutVoice(`Shanghai! ${p.name} wins!`, 'high', 'shanghai');
             next.currentDarts = [];
             next.turnMults = [];
             next.turnPoints = 0;
@@ -2469,7 +3381,7 @@ export default function App() {
               extraTurnPoints += 1;
               const scramTargets = [20, 19, 18, 17, 16, 15, 25];
               if (scramTargets.every((t) => next.scramClosed[t])) {
-                SoundFX.hit();
+                emitImpact('single');
                 next.currentDarts = [];
                 next.multiplier = 1;
                 next.turnPoints = 0;
@@ -2488,8 +3400,8 @@ export default function App() {
                   };
                   next.turnIndex = next.scramStopperIdx;
                   showToast(`All closed! ${next.players[next.scramStopperIdx].name} is now Stopper.`);
-                  VoiceCaller.announceCallout('All closed! Switch roles!', 'high', 'all_closed');
-                  setMatch(next);
+                  emitCalloutVoice('All closed! Switch roles!', 'high', 'all_closed');
+                  commitLocalAndLiveMatch(next);
                   return;
                 }
                 finishExtraMatch(next);
@@ -2501,7 +3413,7 @@ export default function App() {
             p.score += dartPts;
             extraTurnPoints += dartPts;
             if (next.scramHalf === 2 && p.score > next.players[next.scramStopperIdx].score) {
-              SoundFX.win();
+              emitSfx('win');
               next.currentDarts = [];
               next.multiplier = 1;
               next.turnPoints = 0;
@@ -2515,7 +3427,7 @@ export default function App() {
 
       next.turnPoints = extraTurnPoints;
 
-      const extraImpact =
+      const extraImpact: DartImpactKind =
         num === 0
           ? 'miss'
           : num === 25
@@ -2527,17 +3439,17 @@ export default function App() {
               : mult === 2
                 ? 'double'
                 : 'single';
-      SoundFX.dartThud(extraImpact);
+      emitImpact(extraImpact);
       next.multiplier = 1;
 
       if (next.currentDarts.length === 3) {
         if (next.mode === 'clock') {
           if (p.clockStep <= 20) {
-            VoiceCaller.announceCallout(`On ${p.clockStep}!`, 'normal', `score_${p.clockStep}`);
+            emitCalloutVoice(`On ${p.clockStep}!`, 'normal', `score_${p.clockStep}`);
           } else if (next.clockBullDoubleOnly) {
-            VoiceCaller.announceCallout('Need double bull!', 'normal', 'need_double_bull');
+            emitCalloutVoice('Need double bull!', 'normal', 'need_double_bull');
           } else {
-            VoiceCaller.announceCallout('On Bull!', 'normal', 'bull');
+            emitCalloutVoice('On Bull!', 'normal', 'bull');
           }
         }
         if (next.mode === 'shanghai') {
@@ -2545,15 +3457,15 @@ export default function App() {
             const lost = Math.min(p.score, next.round);
             p.score = Math.max(0, p.score - next.round);
             p.missRounds = (p.missRounds || 0) + 1;
-            VoiceCaller.announceCallout('No score', 'normal', 'no_score');
+            emitCalloutVoice('No score', 'normal', 'no_score');
             showToast(
               lost > 0 ? `${p.name} missed all 3 (-${lost} pts)` : `${p.name} missed all 3 (0 pts)`,
               true
             );
           } else if (extraTurnPoints > 0) {
-            VoiceCaller.announceScore(extraTurnPoints);
+            emitScoreVoice(extraTurnPoints);
           } else {
-            VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+            emitCalloutVoice('No score!', 'normal', 'no_score');
           }
         }
         if (next.mode === 'bobs27') {
@@ -2564,14 +3476,14 @@ export default function App() {
             p.missRounds = (p.missRounds || 0) + 1;
             triggerShake();
             if (lost > 0) {
-              VoiceCaller.announceCallout(`Minus ${lost}`, 'normal', `minus_${lost}`);
+              emitCalloutVoice(`Minus ${lost}`, 'normal', `minus_${lost}`);
               triggerBurst(`-${lost}`, `${p.name} · Missed all 3`, 'danger');
             } else {
-              VoiceCaller.announceCallout('No score', 'normal', 'no_score');
+              emitCalloutVoice('No score', 'normal', 'no_score');
               triggerBurst('0', `${p.name} · Floor at 0`, 'danger');
             }
           } else if (extraTurnPoints > 0) {
-            VoiceCaller.announceScore(extraTurnPoints);
+            emitScoreVoice(extraTurnPoints);
           }
         }
         if (next.mode === 'bermuda') {
@@ -2579,20 +3491,20 @@ export default function App() {
             p.score = Math.max(0, Math.ceil(p.score / 2));
             p.missRounds = (p.missRounds || 0) + 1;
             p.halves = (p.halves || 0) + 1;
-            VoiceCaller.announceCallout('Halved!', 'high', 'halved');
+            emitCalloutVoice('Halved!', 'high', 'halved');
             triggerShake();
             triggerBurst('HALVED', `${p.name} → ${p.score}`, 'danger');
           } else if (extraTurnPoints > 0) {
-            VoiceCaller.announceScore(extraTurnPoints);
+            emitScoreVoice(extraTurnPoints);
           } else {
-            VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+            emitCalloutVoice('No score!', 'normal', 'no_score');
           }
         }
         if (next.mode === 'scram') {
           if (extraTurnPoints > 0) {
-            VoiceCaller.announceScore(extraTurnPoints);
+            emitScoreVoice(extraTurnPoints);
           } else {
-            VoiceCaller.announceCallout('No score!', 'normal', 'no_score');
+            emitCalloutVoice('No score!', 'normal', 'no_score');
           }
         }
         if (!Array.isArray(next.turnHistory)) next.turnHistory = [];
@@ -2630,15 +3542,27 @@ export default function App() {
         }
       }
 
-      setMatch(next);
+      commitLocalAndLiveMatch(next);
     },
-    [finishExtraMatch, showToast, triggerBurst, triggerShake]
+    [
+      beginFeedbackCycle,
+      commitLocalAndLiveMatch,
+      emitCalloutVoice,
+      emitImpact,
+      emitScoreVoice,
+      emitSfx,
+      finishExtraMatch,
+      showToast,
+      triggerBurst,
+      triggerShake,
+    ]
   );
 
   // CPU Turn Scheduler (2D regulation dartboard physics + mode-specific strategy)
   useEffect(() => {
     if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
     if (!match || match._finished) return;
+    if (liveRoom && liveRoom.hostDeviceId !== deviceId) return;
 
     const active =
       match.mode === 'golf'
@@ -2714,6 +3638,8 @@ export default function App() {
     };
   }, [
     match,
+    liveRoom,
+    deviceId,
     handleX01Dart,
     handleCricketDart,
     handleKillerDart,
@@ -2727,26 +3653,31 @@ export default function App() {
     if (!match) return;
     if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
     VoiceCaller.clear();
-    const entry: SavedGameEntry = {
-      id: match._saveId,
-      label: getSavedGameLabel(match),
-      playersLabel: match.players.map((p) => p.name).join(' vs '),
-      savedAt: new Date().toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      matchData: JSON.parse(JSON.stringify(match)),
-    };
-    const nextSaved = [entry, ...savedGames.filter((g) => g.id !== entry.id)];
-    setSavedGames(nextSaved);
-    persistSavedGames(nextSaved);
+    const isGuestLeave = Boolean(liveRoom && liveRoom.hostDeviceId !== deviceId);
+    if (!isGuestLeave) {
+      const entry: SavedGameEntry = {
+        id: match._saveId,
+        label: getSavedGameLabel(match),
+        playersLabel: match.players.map((p) => p.name).join(' vs '),
+        savedAt: new Date().toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        matchData: JSON.parse(JSON.stringify(match)),
+      };
+      const nextSaved = [entry, ...savedGames.filter((g) => g.id !== entry.id)];
+      setSavedGames(nextSaved);
+      persistSavedGames(nextSaved);
+    }
+    setLiveRoomCode('');
+    setLiveRoom(null);
     persistActiveMatch(null);
     setMatch(null);
     setConfirmQuitOpen(false);
-    showToast('Game saved. Resume anytime from Play.');
-  }, [match, savedGames, showToast]);
+    showToast(isGuestLeave ? 'Left live match' : 'Game saved. Resume anytime from Play.');
+  }, [match, savedGames, liveRoom, deviceId, showToast]);
 
   const handleAbandonMatch = useCallback(() => {
     if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
@@ -2756,6 +3687,8 @@ export default function App() {
       setSavedGames(nextSaved);
       persistSavedGames(nextSaved);
     }
+    setLiveRoomCode('');
+    setLiveRoom(null);
     persistActiveMatch(null);
     setMatch(null);
     setConfirmQuitOpen(false);
@@ -3239,18 +4172,18 @@ export default function App() {
     if (typeof window === 'undefined') return '';
     const url = new URL(window.location.href);
     url.searchParams.set('view', 'tv');
-    url.searchParams.set('room', tvRoom);
+    url.searchParams.set('room', effectiveTvRoom);
     return url.toString();
-  }, [tvRoom]);
+  }, [effectiveTvRoom]);
 
   const refreshTvStatus = useCallback(() => {
-    fetch(`./api/tv-status?room=${encodeURIComponent(tvRoom)}`)
+    fetch(`./api/tv-status?room=${encodeURIComponent(effectiveTvRoom)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data && typeof data.viewers === 'number') setTvViewers(data.viewers);
       })
       .catch(() => {});
-  }, [tvRoom]);
+  }, [effectiveTvRoom]);
 
   // Tournament helpers
   const handleStartTournament = useCallback(() => {
@@ -3414,15 +4347,27 @@ export default function App() {
     : 'Wicksy Darts';
 
   if (isTvStandalone) {
+    const activeWatchDoc = remoteTvDoc;
+    const displayMatch = activeWatchDoc?.matchState ?? tvPayload.match;
+    const displayLabel = activeWatchDoc?.label ?? tvPayload.label;
+    const displayWinner = activeWatchDoc?.recentWinner ?? tvPayload.recentWinner;
+    const displayCelebration = activeWatchDoc?.celebration ?? tvPayload.celebration ?? null;
+    const displayDartEvent = activeWatchDoc?.dartEvent ?? tvPayload.dartEvent ?? null;
     return (
       <MotionConfig reducedMotion="user">
         <TvScoreboardView
           standalone
-          match={tvPayload.match}
-          label={tvPayload.label}
-          recentWinner={tvPayload.recentWinner}
+          watchMode="standalone"
+          match={displayMatch}
+          label={displayLabel}
+          recentWinner={displayWinner}
+          celebration={displayCelebration}
+          dartEvent={displayDartEvent}
           castUrl={tvCastUrl}
-          roomCode={tvRoom}
+          roomCode={effectiveTvRoom}
+          clubId={activeClubId || null}
+          clubName={activeClub?.name || null}
+          viewersCount={combinedTvViewers}
         />
       </MotionConfig>
     );
@@ -3481,6 +4426,27 @@ export default function App() {
                     whileTap={{ scale: 0.9 }}
                     onClick={() => {
                       SoundFX.tap();
+                      setLiveModalOpen(true);
+                    }}
+                    aria-label="Live multi-phone room"
+                    className={`h-8 rounded-xl flex items-center justify-center border transition-colors ${
+                      liveRoom
+                        ? 'px-2 gap-1 bg-emerald-950/65 border-emerald-500/50 text-emerald-300'
+                        : 'w-8 surface-key border-transparent text-zinc-200'
+                    }`}
+                  >
+                    <Wifi className="w-3.5 h-3.5 shrink-0" />
+                    {liveRoom && (
+                      <span className="font-mono-stat text-[10px] font-black tracking-wider">
+                        {liveRoom.roomCode}
+                      </span>
+                    )}
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => {
+                      SoundFX.tap();
                       setMatchStatsFocusId(null);
                       setMatchStatsOpen(true);
                     }}
@@ -3498,13 +4464,13 @@ export default function App() {
                     }}
                     aria-label="Cast live scoreboard to TV"
                     className={`relative w-8 h-8 rounded-xl flex items-center justify-center border transition-colors ${
-                      tvViewers > 0
+                      combinedTvViewers > 0
                         ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
                         : 'surface-key border-transparent text-zinc-200'
                     }`}
                   >
                     <Cast className="w-4 h-4" />
-                    {tvViewers > 0 && (
+                    {combinedTvViewers > 0 && (
                       <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     )}
                   </motion.button>
@@ -3636,6 +4602,12 @@ export default function App() {
                     shakeKey={shakeKey}
                     compact
                     playerPreferredDoubles={playerPreferredDoubles}
+                    liveLocked={liveTurnGate.locked}
+                    liveTurnOwnerLabel={liveTurnGate.ownerLabel}
+                    onOverrideLiveTurn={() => {
+                      SoundFX.tap();
+                      setLiveOverrideTurn(true);
+                    }}
                     onSetMultiplier={handleSetMultiplier}
                     onUndo={handleUndo}
                     onX01Dart={handleX01Dart}
@@ -3862,6 +4834,24 @@ export default function App() {
                       soundEnabled={settings.soundEnabled}
                       showTournamentBracket={settings.showTournamentBracket !== false}
                       onToggleSound={toggleSound}
+                      hostLiveEnabled={hostLiveOnStart}
+                      onToggleHostLive={() => {
+                        SoundFX.tap();
+                        setHostLiveOnStart((prev) => !prev);
+                      }}
+                      onOpenLiveModal={() => {
+                        SoundFX.tap();
+                        setLiveModalOpen(true);
+                      }}
+                      onOpenWatchTv={() => {
+                        SoundFX.tap();
+                        setTvWatchRoomCode(
+                          isClubMode && activeClubId ? getClubTvRoomCode(activeClubId) : ''
+                        );
+                        setTvOverlayOpen(true);
+                      }}
+                      activeClubName={isClubMode ? activeClub?.name : null}
+                      liveRoomCode={liveRoom?.roomCode || null}
                     />
                   ) : activeTab === 'players' ? (
                     <PlayersView
@@ -4338,21 +5328,27 @@ export default function App() {
                     }
                     lastFinishRollbackRef.current = null;
                     setVictory(null);
-                    startMatch(nextOrder.length > 0 ? nextOrder : undefined);
+                    handleRematch(nextOrder.length > 0 ? nextOrder : undefined);
                   }}
                   className="w-full py-3.5 rounded-xl accent-btn font-bold text-sm min-h-[48px]"
                 >
-                  {setup.rematchAlternateStarter !== false &&
-                  (victory.playerOrderIds?.length ?? setup.selectedPlayerIds.length) > 1
-                    ? 'Rematch (Alternate Starter)'
-                    : 'Play Rematch'}
+                  {liveRoom && liveRoom.hostDeviceId === deviceId
+                    ? 'Rematch (Syncs All Phones)'
+                    : setup.rematchAlternateStarter !== false &&
+                        (victory.playerOrderIds?.length ?? setup.selectedPlayerIds.length) > 1
+                      ? 'Rematch (Alternate Starter)'
+                      : 'Play Rematch'}
                 </motion.button>
               )}
               <div className="grid grid-cols-2 gap-2">
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.96 }}
-                  disabled={!match || match.undoStack.length === 0}
+                  disabled={
+                    !match ||
+                    match.undoStack.length === 0 ||
+                    Boolean(liveRoom && liveRoom.hostDeviceId !== deviceId)
+                  }
                   onClick={handleUndoFinish}
                   className="py-3 px-2 rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-sm min-h-[46px] disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
                 >
@@ -4365,6 +5361,8 @@ export default function App() {
                   onClick={() => {
                     lastFinishRollbackRef.current = null;
                     setVictory(null);
+                    setLiveRoomCode('');
+                    setLiveRoom(null);
                     setMatch(null);
                   }}
                   className="py-3 px-2 rounded-xl surface-key text-zinc-200 font-bold text-sm min-h-[46px]"
@@ -4514,9 +5512,31 @@ export default function App() {
         onClose={() => setCastModalOpen(false)}
         castUrl={tvCastUrl}
         roomCode={tvRoom}
-        viewers={tvViewers}
+        effectiveRoomCode={effectiveTvRoom}
+        clubName={isClubMode ? activeClub?.name : null}
+        useClubTv={useClubTv}
+        onToggleUseClubTv={handleToggleUseClubTv}
+        onRegenerateRoomCode={handleRegenerateTvRoom}
+        viewers={combinedTvViewers}
         onRefreshStatus={refreshTvStatus}
-        onPreviewTv={() => setTvOverlayOpen(true)}
+        onPreviewTv={() => {
+          setTvWatchRoomCode(null);
+          setTvOverlayOpen(true);
+        }}
+        onNotify={showToast}
+      />
+
+      {/* Live Multi-Phone Match Modal */}
+      <LiveMatchModal
+        open={liveModalOpen}
+        onClose={() => setLiveModalOpen(false)}
+        liveRoom={liveRoom}
+        deviceId={deviceId}
+        hasActiveMatch={Boolean(match && !match._finished)}
+        onHostCurrentMatch={handleHostCurrentMatch}
+        onJoinRoomByCode={handleJoinLiveRoomByCode}
+        onUpdateMySeats={handleUpdateMyLiveSeats}
+        onLeaveLiveRoom={handleLeaveLiveRoom}
         onNotify={showToast}
       />
 
@@ -4700,15 +5720,44 @@ export default function App() {
           })()}
       </Modal>
 
-      {/* Optional Fullscreen TV Scoreboard Preview */}
+      {/* Optional Fullscreen In-App TV Scoreboard (local preview OR live remote Club/Room TV) */}
       {tvOverlayOpen && (
         <TvScoreboardView
-          match={match}
-          label={matchHeaderLabel}
-          recentWinner={tvRecentWinner}
+          watchMode={tvWatchRoomCode !== null ? 'remote' : 'preview'}
+          match={tvWatchRoomCode !== null ? (remoteTvDoc?.matchState ?? null) : match}
+          label={
+            tvWatchRoomCode !== null
+              ? (remoteTvDoc?.label ?? 'Wicksy Darts TV')
+              : matchHeaderLabel
+          }
+          recentWinner={
+            tvWatchRoomCode !== null ? (remoteTvDoc?.recentWinner ?? null) : tvRecentWinner
+          }
+          celebration={
+            tvWatchRoomCode !== null ? (remoteTvDoc?.celebration ?? null) : tvLastCelebration
+          }
+          dartEvent={
+            tvWatchRoomCode !== null ? (remoteTvDoc?.dartEvent ?? null) : tvLastDartEvent
+          }
           castUrl={tvCastUrl}
-          roomCode={tvRoom}
-          onExit={() => setTvOverlayOpen(false)}
+          roomCode={tvWatchRoomCode || effectiveTvRoom}
+          clubId={isClubMode && activeClubId ? activeClubId : null}
+          clubName={isClubMode ? activeClub?.name : null}
+          viewersCount={
+            tvWatchRoomCode !== null
+              ? countActiveTvViewers(remoteTvDoc?.viewers)
+              : combinedTvViewers
+          }
+          onChangeRoomCode={(nextCode) => {
+            setRemoteTvDoc(null);
+            setTvWatchRoomCode(nextCode);
+          }}
+          onNotify={showToast}
+          onExit={() => {
+            setTvOverlayOpen(false);
+            setTvWatchRoomCode(null);
+            setRemoteTvDoc(null);
+          }}
         />
       )}
       </div>

@@ -523,9 +523,42 @@ export interface MatchVictoryPayload {
   wasTeamMode?: boolean;
 }
 
+export interface TvCelebrationPayload {
+  id: number;
+  headline: string;
+  subtitle?: string;
+  tone: 'gold' | 'accent' | 'danger';
+  soundCue?:
+    | 'max180'
+    | 'win'
+    | 'bust'
+    | 'holeInOne'
+    | 'birdie'
+    | 'par'
+    | 'bogey'
+    | 'cheer_small'
+    | 'cheer_big'
+    | 'cheer_max';
+  timestamp: number;
+}
+
+export interface TvDartEventPayload {
+  id: number;
+  dartImpact?: 'single' | 'double' | 'triple' | 'outerBull' | 'innerBull' | 'miss';
+  cheer?: 'small' | 'big' | 'max';
+  sfx?: 'max180' | 'win' | 'bust' | 'holeInOne' | 'birdie' | 'par' | 'bogey';
+  voiceText?: string;
+  voicePriority?: 'normal' | 'high';
+  voiceClipKey?: string | null;
+  scoreVal?: number;
+  timestamp: number;
+}
+
 export interface TvCastPayload {
   updatedAt: number;
   label: string;
   match: MatchState | null;
   recentWinner?: { name: string; color: string; summary: string; mode: string } | null;
+  celebration?: TvCelebrationPayload | null;
+  dartEvent?: TvDartEventPayload | null;
 }
