@@ -146,35 +146,6 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidLiveMatchRoom(data) {
-      return data.keys().hasAll([
-          'roomCode', 'hostDeviceId', 'hostDeviceName', 'status', 'version',
-          'mode', 'title', 'matchState', 'participants',
-          'lastUpdatedBy', 'lastUpdatedByName', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'roomCode', 'hostDeviceId', 'hostDeviceName', 'status', 'version',
-          'mode', 'title', 'matchState', 'participants',
-          'lastUpdatedBy', 'lastUpdatedByName', 'lastEvent', 'winnerSummary',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 40 && data.roomCode.matches('^[a-zA-Z0-9_-]+$') &&
-        data.hostDeviceId is string && data.hostDeviceId.size() >= 1 && data.hostDeviceId.size() <= 128 && data.hostDeviceId.matches('^[a-zA-Z0-9_-]+$') &&
-        data.hostDeviceName is string && data.hostDeviceName.size() >= 1 && data.hostDeviceName.size() <= 60 &&
-        data.status in ['active', 'finished'] &&
-        data.version is number && data.version >= 1 &&
-        data.mode in ['x01', 'cricket', 'golf', 'killer', 'clock', 'shanghai', 'bobs27', 'bermuda', 'scram'] &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
-        data.matchState is map && data.matchState.keys().size() <= 40 &&
-        data.participants is map && data.participants.keys().size() <= 12 &&
-        data.lastUpdatedBy is string && data.lastUpdatedBy.size() >= 1 && data.lastUpdatedBy.size() <= 128 && data.lastUpdatedBy.matches('^[a-zA-Z0-9_-]+$') &&
-        data.lastUpdatedByName is string && data.lastUpdatedByName.size() >= 1 && data.lastUpdatedByName.size() <= 60 &&
-        (!('lastEvent' in data) || data.lastEvent == null || (data.lastEvent is map && data.lastEvent.keys().size() <= 14)) &&
-        (!('winnerSummary' in data) || data.winnerSummary == null || (data.winnerSummary is map && data.winnerSummary.keys().size() <= 6)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
     function isValidTvCastRoom(data) {
       return data.keys().hasAll([
           'roomCode', 'hostDeviceId', 'label', 'updatedAtMs', 'createdAt', 'updatedAt'
@@ -341,50 +312,6 @@ service cloud.firestore {
           isValidId(sessionId) &&
           clubExists(clubId);
       }
-    }
-
-    // Real-time Multi-Phone Live Match rooms keyed by unguessable roomCode (cannot list rooms)
-    match /liveMatches/{roomCode} {
-      allow get: if isValidClubCode(roomCode);
-      allow list: if false;
-      allow create: if isValidClubCode(roomCode) &&
-        isValidLiveMatchRoom(incoming()) &&
-        incoming().roomCode == roomCode &&
-        incoming().status == 'active' &&
-        incoming().version == 1 &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidClubCode(roomCode) &&
-        isValidLiveMatchRoom(incoming()) &&
-        incoming().roomCode == existing().roomCode &&
-        incoming().hostDeviceId == existing().hostDeviceId &&
-        incoming().hostDeviceName == existing().hostDeviceName &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (
-          (
-            existing().status == 'active' &&
-            incoming().version >= existing().version &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'version', 'mode', 'title', 'matchState',
-              'lastUpdatedBy', 'lastUpdatedByName', 'lastEvent', 'winnerSummary', 'updatedAt'
-            ])
-          ) ||
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly(['participants', 'updatedAt'])
-          ) ||
-          (
-            existing().status == 'finished' &&
-            incoming().status == 'active' &&
-            incoming().lastUpdatedBy == existing().hostDeviceId &&
-            incoming().version > existing().version &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'version', 'mode', 'title', 'matchState',
-              'lastUpdatedBy', 'lastUpdatedByName', 'lastEvent', 'winnerSummary', 'updatedAt'
-            ])
-          )
-        );
-      allow delete: if isValidClubCode(roomCode);
     }
 
     // In-App Real-Time TV Cast rooms keyed by unguessable roomCode or CLUB_<clubId> (cannot list rooms)

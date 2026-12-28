@@ -356,10 +356,9 @@ jobs:
             echo ""
             printf '%s\n' "$CHANGES"
             echo ""
-            echo "Supports instant in-app OTA updates (web-bundle.zip) and full APK installs."
-            echo "Bundle SHA-256: ${BUNDLE_SHA256}"
+            echo "<!-- Bundle SHA-256: ${BUNDLE_SHA256} -->"
             if [ "$HAS_SECRET" != "true" ]; then
-              echo "(Note: Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades.)"
+              echo "<!-- Note: Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades. -->"
             fi
           } > /tmp/release-notes.md
 

@@ -268,6 +268,22 @@ export async function checkForAppUpdate(options?: {
       };
     }
 
+    const rawBody = typeof data.body === 'string' ? data.body : '';
+    const cleanedNotes = rawBody
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .split(/\r?\n/)
+      .filter((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return true;
+        if (/^supports\s+instant\s+in-app\s+ota\s+updates/i.test(trimmed)) return false;
+        if (/^(?:bundle\s*sha-?256|sha-?256)\s*[:=]/i.test(trimmed)) return false;
+        if (/^\(?\s*note:\s*add\s+android_debug_keystore_base64/i.test(trimmed)) return false;
+        return true;
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
     return {
       status: 'update_available',
       currentVersion: APP_VERSION,
@@ -276,7 +292,7 @@ export async function checkForAppUpdate(options?: {
         version: remoteVersion,
         tagName: tagName || `v${remoteVersion}`,
         title,
-        notes: (data.body || '').trim(),
+        notes: cleanedNotes,
         downloadUrl,
         webBundleUrl: zipAsset?.browser_download_url,
         webBundleChecksum,

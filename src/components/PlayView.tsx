@@ -6,7 +6,6 @@ import {
   Crown,
   Play,
   Plus,
-  Radio,
   Shuffle,
   SlidersHorizontal,
   Target,
@@ -16,7 +15,6 @@ import {
   Users,
   Volume2,
   VolumeX,
-  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -72,12 +70,8 @@ interface PlayViewProps {
   soundEnabled: boolean;
   showTournamentBracket?: boolean;
   onToggleSound: () => void;
-  hostLiveEnabled?: boolean;
-  onToggleHostLive?: () => void;
-  onOpenLiveModal?: () => void;
   onOpenWatchTv?: () => void;
   activeClubName?: string | null;
-  liveRoomCode?: string | null;
 }
 
 const PRIMARY_MODES: Array<{ id: GameMode; label: string; desc: string }> = [
@@ -124,12 +118,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
   soundEnabled,
   showTournamentBracket = true,
   onToggleSound,
-  hostLiveEnabled = false,
-  onToggleHostLive,
-  onOpenLiveModal,
   onOpenWatchTv,
   activeClubName,
-  liveRoomCode,
 }) => {
   const [handicapsOpen, setHandicapsOpen] = React.useState(false);
   const isCamdenActive = setup.mode === 'x01' && Boolean(setup.camdenClassic);
@@ -567,64 +557,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
           )}
         </div>
 
-        {(onOpenLiveModal || onOpenWatchTv || onToggleHostLive) && (
-          <div className="space-y-1.5">
-            {onToggleHostLive && (
-              <button
-                type="button"
-                onClick={onToggleHostLive}
-                className={`w-full px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors min-h-[40px] ${
-                  hostLiveEnabled
-                    ? 'accent-soft border-current/45 text-white'
-                    : 'surface-inset text-zinc-300'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2 font-bold min-w-0">
-                  <Radio className={`w-3.5 h-3.5 shrink-0 ${hostLiveEnabled ? 'accent-text' : 'text-zinc-400'}`} />
-                  <span className="truncate">Host Multi-Phone Live Room on Start</span>
-                </span>
-                <span
-                  className={`font-mono-stat text-[11px] font-black uppercase shrink-0 ${
-                    hostLiveEnabled ? 'accent-text' : 'text-zinc-500'
-                  }`}
-                >
-                  {hostLiveEnabled ? 'On' : 'Off'}
-                </span>
-              </button>
-            )}
-            {(onOpenLiveModal || onOpenWatchTv) && (
-              <div className="grid grid-cols-2 gap-2">
-                {onOpenLiveModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenLiveModal}
-                    className={`px-3 py-2.5 rounded-xl border text-xs font-bold min-h-[42px] inline-flex items-center justify-center gap-1.5 transition-colors ${
-                      liveRoomCode
-                        ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
-                        : 'surface-card text-zinc-200 hover:text-white'
-                    }`}
-                  >
-                    <Wifi className={`w-3.5 h-3.5 shrink-0 ${liveRoomCode ? 'text-emerald-400' : 'accent-text'}`} />
-                    <span className="truncate">
-                      {liveRoomCode ? `Live · ${liveRoomCode}` : 'Join Live Match'}
-                    </span>
-                  </button>
-                )}
-                {onOpenWatchTv && (
-                  <button
-                    type="button"
-                    onClick={onOpenWatchTv}
-                    className="px-3 py-2.5 rounded-xl border surface-card text-xs font-bold text-zinc-200 hover:text-white min-h-[42px] inline-flex items-center justify-center gap-1.5"
-                  >
-                    <Tv className="w-3.5 h-3.5 accent-text shrink-0" />
-                    <span className="truncate">
-                      {activeClubName ? 'Watch Club TV' : 'Watch TV Screen'}
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+        {onOpenWatchTv && (
+          <button
+            type="button"
+            onClick={onOpenWatchTv}
+            className="w-full px-3 py-2.5 rounded-xl border surface-card text-xs font-bold text-zinc-200 hover:text-white min-h-[42px] inline-flex items-center justify-center gap-1.5"
+          >
+            <Tv className="w-3.5 h-3.5 accent-text shrink-0" />
+            <span className="truncate">
+              {activeClubName ? 'Watch Club TV' : 'Watch TV Screen'}
+            </span>
+          </button>
         )}
       </div>
 

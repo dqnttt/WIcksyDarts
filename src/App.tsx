@@ -14,7 +14,6 @@ import {
   Users,
   Volume2,
   VolumeX,
-  Wifi,
 } from 'lucide-react';
 import {
   type AppUpdateInfo,
@@ -73,9 +72,6 @@ const CastTvModal = lazy(() =>
 const HistoryView = lazy(() =>
   import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
 );
-const LiveMatchModal = lazy(() =>
-  import('./components/LiveMatchModal').then((m) => ({ default: m.LiveMatchModal }))
-);
 const LogPastCamdenModal = lazy(() =>
   import('./components/LogPastCamdenModal').then((m) => ({ default: m.LogPastCamdenModal }))
 );
@@ -97,23 +93,14 @@ const StatsView = lazy(() =>
 const TvScoreboardView = lazy(() =>
   import('./components/TvScoreboardView').then((m) => ({ default: m.TvScoreboardView }))
 );
-import { buildRemoteFinishSavePayload } from './liveFinishSync';
 import {
   countActiveTvViewers,
-  createLiveMatchRoom,
-  fetchLiveMatchRoom,
   generateShortRoomCode,
   getClubTvRoomCode,
-  joinOrClaimLiveRoomSeats,
-  type LiveMatchEvent,
-  type LiveMatchRoomDoc,
   normalizeRoomCode,
   publishTvCastRoomState,
-  pushLiveMatchUpdate,
-  rematchLiveMatchRoom,
   sendTvViewerHeartbeat,
   stripMatchForSync,
-  subscribeLiveMatchRoom,
   subscribeTvCastRoom,
   type TvCastRoomDoc,
 } from './liveRooms';
@@ -208,15 +195,6 @@ import type {
   TvDartEventPayload,
   X01MatchState,
 } from './types';
-
-function getMatchActiveTurnPlayerId(m: MatchState | null): string | null {
-  if (!m || m._finished) return null;
-  if (m.mode === 'golf') {
-    const active = getGolfActivePlayers(m)[m.turnIndex] || getGolfActivePlayers(m)[0];
-    return active?.id ?? null;
-  }
-  return m.players[m.turnIndex]?.id ?? null;
-}
 
 function deepClone<T>(value: T): T {
   if (typeof structuredClone === 'function') {
@@ -414,11 +392,6 @@ export default function App() {
     summary: string;
     mode: string;
   } | null>(null);
-  const [liveRoomCode, setLiveRoomCode] = useState<string>('');
-  const [liveRoom, setLiveRoom] = useState<LiveMatchRoomDoc | null>(null);
-  const [liveModalOpen, setLiveModalOpen] = useState(false);
-  const [liveOverrideTurn, setLiveOverrideTurn] = useState(false);
-  const [hostLiveOnStart, setHostLiveOnStart] = useState(false);
 
   const lastMatchOrderRef = useRef<string[]>([]);
   const lastFinishRollbackRef = useRef<{
@@ -443,20 +416,11 @@ export default function App() {
   const firestoreTvTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tvPublishedOnceRef = useRef<boolean>(false);
 
-  const liveRoomRef = useRef<LiveMatchRoomDoc | null>(null);
-  liveRoomRef.current = liveRoom;
-  const liveRoomCodeRef = useRef<string>('');
-  liveRoomCodeRef.current = liveRoomCode;
-  const liveVersionRef = useRef<number>(0);
-  const lastReplayedLiveEventIdRef = useRef<number>(0);
-  const hasAppliedLiveInitialRef = useRef<boolean>(false);
-  const recordedLiveFinishKeyRef = useRef<string>('');
-  const liveUndoStackRef = useRef<string[]>(initialRef.current?.activeMatch?.undoStack ?? []);
   const pendingFeedbackRef = useRef<{
     eventId: number;
     dartImpact?: DartImpactKind;
     cheer?: 'small' | 'big' | 'max';
-    sfx?: LiveMatchEvent['sfx'];
+    sfx?: TvDartEventPayload['sfx'];
     voiceText?: string;
     voicePriority?: 'normal' | 'high';
     voiceClipKey?: string | null;
@@ -664,7 +628,7 @@ export default function App() {
     }
   }, []);
 
-  const emitSfx = useCallback((sfx: NonNullable<LiveMatchEvent['sfx']>) => {
+  const emitSfx = useCallback((sfx: NonNullable<TvDartEventPayload['sfx']>) => {
     if (sfx === 'max180') SoundFX.max180();
     else if (sfx === 'win') SoundFX.win();
     else if (sfx === 'bust') SoundFX.bust();
@@ -727,42 +691,30 @@ export default function App() {
     }
   }, []);
 
-  const consumeFeedbackAsEvent = useCallback(
-    (kind: LiveMatchEvent['kind'] = 'dart'): LiveMatchEvent | null => {
-      const fb = pendingFeedbackRef.current;
-      pendingFeedbackRef.current = null;
-      if (!fb) return null;
+  const consumeFeedbackAsEvent = useCallback(() => {
+    const fb = pendingFeedbackRef.current;
+    pendingFeedbackRef.current = null;
+    if (!fb) return null;
 
-      const now = Date.now();
-      setTvLastDartEvent({
-        id: fb.eventId,
-        dartImpact: fb.dartImpact,
-        cheer: fb.cheer,
-        sfx: fb.sfx,
-        voiceText: fb.voiceText,
-        voicePriority: fb.voicePriority,
-        voiceClipKey: fb.voiceClipKey,
-        scoreVal: fb.scoreVal,
-        timestamp: now,
-      });
+    const now = Date.now();
+    setTvLastDartEvent({
+      id: fb.eventId,
+      dartImpact: fb.dartImpact,
+      cheer: fb.cheer,
+      sfx: fb.sfx,
+      voiceText: fb.voiceText,
+      voicePriority: fb.voicePriority,
+      voiceClipKey: fb.voiceClipKey,
+      scoreVal: fb.scoreVal,
+      timestamp: now,
+    });
 
-      return {
-        id: fb.eventId,
-        kind,
-        dartImpact: fb.dartImpact,
-        cheer: fb.cheer,
-        sfx: fb.sfx,
-        voiceText: fb.voiceText,
-        voicePriority: fb.voicePriority,
-        voiceClipKey: fb.voiceClipKey,
-        scoreVal: fb.scoreVal,
-        burstHeadline: fb.burstHeadline,
-        burstSub: fb.burstSub,
-        burstTone: fb.burstTone,
-      };
-    },
-    []
-  );
+    return {
+      id: fb.eventId,
+      dartImpact: fb.dartImpact,
+      cheer: fb.cheer,
+    };
+  }, []);
 
   const handleDeletePracticeSession = useCallback(
     (id: string) => {
@@ -1321,33 +1273,19 @@ export default function App() {
       extraStatsFn: ((dbP: PlayerProfile, mp: MatchState['players'][number]) => void) | null,
       perPlayerStatsMap: Record<string, any>,
       scoreboardRows: HistoryScoreboardRow[],
-      scoreWormSeries?: Array<{ id?: string; name: string; color: string; scoreHistory: number[] }>,
-      opts?: { skipLivePush?: boolean }
+      scoreWormSeries?: Array<{ id?: string; name: string; color: string; scoreHistory: number[] }>
     ) => {
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
       SoundFX.win();
       SoundFX.playVictorySong();
       VoiceCaller.announceMatchWon(winner.name);
 
-      const pendingWinEv = consumeFeedbackAsEvent('win');
+      const pendingWinEv = consumeFeedbackAsEvent();
       const winEventId = pendingWinEv?.id ?? Date.now() + Math.floor(Math.random() * 10000);
       const winVoicePhrase = `Game shot, and the match! ${winner.name} wins!`;
-      const winLiveEv: LiveMatchEvent = {
-        id: winEventId,
-        kind: 'win',
-        dartImpact: pendingWinEv?.dartImpact,
-        cheer: pendingWinEv?.cheer ?? 'max',
-        sfx: 'win',
-        voiceText: winVoicePhrase,
-        voicePriority: 'high',
-        voiceClipKey: 'match_won',
-        burstHeadline: pendingWinEv?.burstHeadline,
-        burstSub: pendingWinEv?.burstSub,
-        burstTone: pendingWinEv?.burstTone,
-      };
       setTvLastDartEvent({
         id: winEventId,
-        dartImpact: winLiveEv.dartImpact,
+        dartImpact: pendingWinEv?.dartImpact,
         cheer: 'max',
         sfx: 'win',
         voiceText: winVoicePhrase,
@@ -1355,9 +1293,6 @@ export default function App() {
         voiceClipKey: 'match_won',
         timestamp: Date.now(),
       });
-
-      const activeLive = liveRoomRef.current;
-      const isLiveGuest = Boolean(activeLive && activeLive.hostDeviceId !== deviceIdRef.current);
 
       const prevSavedGames = savedGamesRef.current;
       const prevPlayers = playersRef.current;
@@ -1367,7 +1302,7 @@ export default function App() {
       const newBadges: Array<{ playerName: string; title: string; tier: string }> = [];
       let hasNextTournamentMatch = false;
 
-      if (!isLiveGuest) {
+      {
         // Remove from saved games if it was saved earlier
         const nextSaved = prevSavedGames.filter((g) => g.id !== finishedMatch._saveId);
         setSavedGames(nextSaved);
@@ -1643,12 +1578,9 @@ export default function App() {
             newBadges.push({ playerName: afterP.name, title: b.title, tier: b.tier });
           });
         });
-      } else {
-        persistActiveMatch(null);
       }
 
       const finishedState: MatchState = { ...finishedMatch, _finished: true };
-      liveUndoStackRef.current = [...finishedState.undoStack];
       setTvRecentWinner({
         name: winner.name,
         color: winner.color,
@@ -1677,396 +1609,17 @@ export default function App() {
               ),
         wasTeamMode,
       });
-
-      if (activeLive && !opts?.skipLivePush) {
-        const nextVersion = Math.max(liveVersionRef.current + 1, activeLive.version + 1);
-        liveVersionRef.current = nextVersion;
-        recordedLiveFinishKeyRef.current = `${activeLive.roomCode}:${nextVersion}`;
-        lastReplayedLiveEventIdRef.current = winLiveEv.id;
-        void pushLiveMatchUpdate({
-          roomCode: activeLive.roomCode,
-          version: nextVersion,
-          match: finishedState,
-          status: 'finished',
-          updatedBy: deviceIdRef.current,
-          updatedByName: getSavedDeviceName(),
-          event: winLiveEv,
-          winnerSummary: {
-            winnerId: winner.id,
-            winnerName: winner.name,
-            winnerColor: winner.color,
-            summaryText,
-            lastMode: finishedMatch.mode,
-            wasTeamMode,
-          },
-        }).catch((err) => {
-          console.warn('Live room finish sync failed:', err);
-        });
-      }
     },
     [consumeFeedbackAsEvent, showToast]
   );
 
-  const finishMatchAndSaveRef = useRef(finishMatchAndSave);
-  finishMatchAndSaveRef.current = finishMatchAndSave;
-
-  // Subscribe to Live Multi-Phone Match Room
-  useEffect(() => {
-    if (isTvStandalone || !liveRoomCode) {
-      setLiveRoom(null);
-      return;
-    }
-    hasAppliedLiveInitialRef.current = false;
-
-    const unsub = subscribeLiveMatchRoom(
-      liveRoomCode,
-      (data) => {
-        if (!data) {
-          showToast('Live match room closed', true);
-          setLiveRoom(null);
-          setLiveRoomCode('');
-          return;
-        }
-        setLiveRoom(data);
-
-        const isInitialSnap = !hasAppliedLiveInitialRef.current;
-        hasAppliedLiveInitialRef.current = true;
-
-        if (!isInitialSnap && data.version <= liveVersionRef.current) {
-          return;
-        }
-        liveVersionRef.current = Math.max(liveVersionRef.current, data.version);
-
-        if (data.lastEvent?.kind === 'rematch') {
-          liveUndoStackRef.current = [];
-        } else if (data.lastEvent?.kind === 'undo') {
-          if (liveUndoStackRef.current.length > 0) {
-            liveUndoStackRef.current = liveUndoStackRef.current.slice(0, -1);
-          }
-        } else if (
-          !isInitialSnap &&
-          matchRef.current &&
-          !matchRef.current._finished &&
-          data.lastUpdatedBy !== deviceIdRef.current
-        ) {
-          const prevSnap = JSON.stringify(stripMatchForSync(matchRef.current));
-          const updatedStack = [...liveUndoStackRef.current, prevSnap];
-          liveUndoStackRef.current =
-            updatedStack.length > 50 ? updatedStack.slice(updatedStack.length - 50) : updatedStack;
-        }
-
-        const hydrated: MatchState = {
-          ...(data.matchState as MatchState),
-          undoStack: [...liveUndoStackRef.current],
-          _finished: data.status === 'finished',
-        };
-
-        const ev = data.lastEvent;
-        if (
-          !isInitialSnap &&
-          ev &&
-          ev.id &&
-          ev.id !== lastReplayedLiveEventIdRef.current &&
-          data.lastUpdatedBy !== deviceIdRef.current
-        ) {
-          lastReplayedLiveEventIdRef.current = ev.id;
-          if (ev.kind === 'rematch') {
-            SoundFX.tap();
-            showToast('Host started a rematch!');
-          } else if (ev.kind === 'undo') {
-            SoundFX.tap();
-            VoiceCaller.clear();
-          } else {
-            const hostWillRunFinishSave =
-              data.status === 'finished' &&
-              data.hostDeviceId === deviceIdRef.current &&
-              Boolean(data.winnerSummary);
-
-            if (!hostWillRunFinishSave) {
-              if (ev.sfx === 'max180') SoundFX.max180();
-              else if (ev.sfx === 'win') {
-                SoundFX.win();
-                if (ev.kind === 'win' || ev.voiceClipKey === 'match_won') {
-                  SoundFX.playVictorySong();
-                }
-              }
-              else if (ev.sfx === 'bust') SoundFX.bust();
-              else if (ev.sfx === 'holeInOne') SoundFX.holeInOne();
-              else if (ev.sfx === 'birdie') SoundFX.birdie();
-              else if (ev.sfx === 'par') SoundFX.par();
-              else if (ev.sfx === 'bogey') SoundFX.bogey();
-              else if (ev.dartImpact) SoundFX.dartThud(ev.dartImpact);
-
-              if (
-                ev.cheer &&
-                ev.sfx !== 'max180' &&
-                ev.sfx !== 'win' &&
-                ev.sfx !== 'holeInOne'
-              ) {
-                SoundFX.crowdCheer(ev.cheer);
-              }
-
-              if (typeof ev.scoreVal === 'number') {
-                VoiceCaller.announceScore(ev.scoreVal);
-              } else if (ev.voiceText) {
-                VoiceCaller.announceCallout(
-                  ev.voiceText,
-                  ev.voicePriority || 'normal',
-                  ev.voiceClipKey
-                );
-              }
-            }
-
-            if (ev.burstHeadline) {
-              triggerBurst(ev.burstHeadline, ev.burstSub, ev.burstTone || 'accent');
-            }
-            if (ev.sfx === 'bust' || ev.burstTone === 'danger') {
-              triggerShake();
-            }
-
-            setTvLastDartEvent({
-              id: ev.id,
-              dartImpact: ev.dartImpact,
-              cheer: ev.cheer,
-              sfx: ev.sfx,
-              voiceText: ev.voiceText,
-              voicePriority: ev.voicePriority,
-              voiceClipKey: ev.voiceClipKey,
-              scoreVal: ev.scoreVal,
-              timestamp: Date.now(),
-            });
-          }
-        }
-
-        if (data.status === 'active') {
-          lastFinishRollbackRef.current = null;
-          setVictory(null);
-          setTvRecentWinner(null);
-          setMatch(hydrated);
-        } else if (data.status === 'finished' && data.winnerSummary) {
-          const finishKey = `${data.roomCode}:${data.version}`;
-          const ws = data.winnerSummary;
-          if (
-            data.hostDeviceId === deviceIdRef.current &&
-            data.lastUpdatedBy !== deviceIdRef.current &&
-            recordedLiveFinishKeyRef.current !== finishKey
-          ) {
-            recordedLiveFinishKeyRef.current = finishKey;
-            const savePayload = buildRemoteFinishSavePayload(hydrated, ws);
-            finishMatchAndSaveRef.current(
-              hydrated,
-              { id: ws.winnerId, name: ws.winnerName, color: ws.winnerColor },
-              ws.summaryText,
-              savePayload.extraStatsFn,
-              savePayload.perPlayerStatsMap,
-              savePayload.scoreboardRows,
-              savePayload.scoreWormSeries,
-              { skipLivePush: true }
-            );
-          } else {
-            setMatch(hydrated);
-            setTvRecentWinner({
-              name: ws.winnerName,
-              color: ws.winnerColor,
-              summary: ws.summaryText,
-              mode:
-                hydrated.mode === 'x01' && hydrated.camdenClassic
-                  ? buildCamdenTitle(hydrated.camdenYear || new Date().getFullYear())
-                  : ALL_MODE_META[hydrated.mode].label,
-            });
-            setVictory({
-              winner: { id: ws.winnerId, name: ws.winnerName, color: ws.winnerColor },
-              summaryText: ws.summaryText,
-              hasNextTournamentMatch: false,
-              lastMode: ws.lastMode,
-              playerOrderIds: hydrated.players
-                .filter((pl) => !pl.isCpu)
-                .map((pl) => pl.id),
-              wasTeamMode: Boolean(ws.wasTeamMode),
-            });
-          }
-        }
-      },
-      (err) => {
-        console.warn('Live match subscription error:', err);
-        showToast('Live sync connection interrupted', true);
-      }
-    );
-
-    return () => {
-      unsub();
-    };
-  }, [isTvStandalone, liveRoomCode, showToast, triggerBurst, triggerShake]);
-
-  // Reset per-turn override whenever the active thrower changes
-  const activeTurnPlayerId = getMatchActiveTurnPlayerId(match);
-  useEffect(() => {
-    setLiveOverrideTurn(false);
-  }, [activeTurnPlayerId, match?.turnIndex, match?.players.length, liveRoomCode]);
-
-  const liveTurnGate = useMemo<{ locked: boolean; ownerLabel?: string }>(() => {
-    if (!liveRoom || !match || match._finished) return { locked: false };
-    if (liveOverrideTurn) return { locked: false };
-
-    const activePid = getMatchActiveTurnPlayerId(match);
-    if (!activePid) return { locked: false };
-
-    const mySeats = liveRoom.participants?.[deviceId]?.playerIds ?? [];
-    if (mySeats.length > 0 && !mySeats.includes(activePid)) {
-      const activePlayerName =
-        (match.mode === 'golf'
-          ? getGolfActivePlayers(match)[match.turnIndex]?.name
-          : match.players[match.turnIndex]?.name) || 'Another player';
-      return { locked: true, ownerLabel: activePlayerName };
-    }
-
-    if (mySeats.length === 0) {
-      const claimingPhone = Object.values(liveRoom.participants || {}).find(
-        (part) => part.deviceId !== deviceId && part.playerIds.includes(activePid)
-      );
-      if (claimingPhone) {
-        return { locked: true, ownerLabel: claimingPhone.deviceName };
-      }
-    }
-
-    return { locked: false };
-  }, [liveRoom, match, deviceId, liveOverrideTurn]);
-
-  const commitLocalAndLiveMatch = useCallback(
+  const commitLocalMatch = useCallback(
     (next: MatchState) => {
-      liveUndoStackRef.current = [...next.undoStack];
       setMatch(next);
-      const liveEv = consumeFeedbackAsEvent('dart');
-      const room = liveRoomRef.current;
-      if (room && liveRoomCodeRef.current) {
-        const nextVersion = Math.max(liveVersionRef.current + 1, room.version + 1);
-        liveVersionRef.current = nextVersion;
-        if (liveEv) {
-          lastReplayedLiveEventIdRef.current = liveEv.id;
-        }
-        void pushLiveMatchUpdate({
-          roomCode: room.roomCode,
-          version: nextVersion,
-          match: next,
-          status: 'active',
-          updatedBy: deviceIdRef.current,
-          updatedByName: getSavedDeviceName(),
-          event: liveEv,
-          winnerSummary: null,
-        }).catch((err) => {
-          console.warn('Live match sync push failed:', err);
-        });
-      }
+      consumeFeedbackAsEvent();
     },
     [consumeFeedbackAsEvent]
   );
-
-  // Live Multi-Phone Modal Actions
-  const handleHostCurrentMatch = useCallback(async () => {
-    const curr = matchRef.current;
-    if (!curr || curr._finished) {
-      showToast('Start a match first to host live', true);
-      return;
-    }
-    const defaultClaim =
-      settingsRef.current.defaultPlayerId &&
-      curr.players.some((p) => p.id === settingsRef.current.defaultPlayerId && !p.isCpu)
-        ? [settingsRef.current.defaultPlayerId]
-        : [];
-    const created = await createLiveMatchRoom({
-      match: curr,
-      deviceId: deviceIdRef.current,
-      deviceName: getSavedDeviceName(),
-      claimedPlayerIds: defaultClaim,
-    });
-    liveVersionRef.current = created.version;
-    liveUndoStackRef.current = [...curr.undoStack];
-    setLiveRoom(created);
-    setLiveRoomCode(created.roomCode);
-    showToast(`Live room ${created.roomCode} ready!`);
-  }, [showToast]);
-
-  const handleJoinLiveRoomByCode = useCallback(
-    async (rawCode: string): Promise<{ ok: boolean; error?: string }> => {
-      const code = normalizeRoomCode(rawCode);
-      if (code.length < 4) {
-        return { ok: false, error: 'Enter a 6-character room code.' };
-      }
-      try {
-        const room = await fetchLiveMatchRoom(code);
-        if (!room) {
-          return { ok: false, error: `No live room found for code ${code}.` };
-        }
-        const defaultClaim =
-          settingsRef.current.defaultPlayerId &&
-          room.matchState?.players?.some(
-            (p) => p.id === settingsRef.current.defaultPlayerId && !p.isCpu
-          )
-            ? [settingsRef.current.defaultPlayerId]
-            : [];
-        const updatedParticipants = await joinOrClaimLiveRoomSeats({
-          roomCode: room.roomCode,
-          currentParticipants: room.participants || {},
-          deviceId: deviceIdRef.current,
-          deviceName: getSavedDeviceName(),
-          playerIds: defaultClaim,
-        });
-        liveVersionRef.current = room.version;
-        liveUndoStackRef.current = [];
-        lastReplayedLiveEventIdRef.current = room.lastEvent?.id ?? 0;
-        setVictory(null);
-        setTvRecentWinner(null);
-        setLiveRoom({ ...room, participants: updatedParticipants });
-        setLiveRoomCode(room.roomCode);
-        showToast(`Joined live match · ${room.roomCode}`);
-        return { ok: true };
-      } catch {
-        return { ok: false, error: 'Could not connect to live room. Check internet.' };
-      }
-    },
-    [showToast]
-  );
-
-  const handleUpdateMyLiveSeats = useCallback(
-    async (playerIds: string[]) => {
-      const room = liveRoomRef.current;
-      if (!room) return;
-      try {
-        const updatedParticipants = await joinOrClaimLiveRoomSeats({
-          roomCode: room.roomCode,
-          currentParticipants: room.participants || {},
-          deviceId: deviceIdRef.current,
-          deviceName: getSavedDeviceName(),
-          playerIds,
-        });
-        setLiveRoom((prev) => (prev ? { ...prev, participants: updatedParticipants } : prev));
-        setLiveOverrideTurn(false);
-        showToast(
-          playerIds.length === 0
-            ? 'This phone can score all players'
-            : `Claimed ${playerIds.length} player${playerIds.length === 1 ? '' : 's'} on this phone`
-        );
-      } catch {
-        showToast('Could not update player seat claim', true);
-      }
-    },
-    [showToast]
-  );
-
-  const handleLeaveLiveRoom = useCallback(() => {
-    const room = liveRoomRef.current;
-    const wasHost = Boolean(room && room.hostDeviceId === deviceIdRef.current);
-    setLiveRoomCode('');
-    setLiveRoom(null);
-    setLiveOverrideTurn(false);
-    if (room && !wasHost) {
-      setMatch(null);
-      setVictory(null);
-      showToast('Left live match');
-    } else if (room) {
-      showToast('Stopped live sync — continuing locally');
-    }
-  }, [showToast]);
 
   // Match Actions
   const startMatch = useCallback(
@@ -2084,38 +1637,11 @@ export default function App() {
         ? [...overridePlayerIds]
         : [...effectiveSetup.selectedPlayerIds];
       lastFinishRollbackRef.current = null;
-      liveUndoStackRef.current = [];
-      setLiveRoomCode('');
-      setLiveRoom(null);
-      setLiveOverrideTurn(false);
       setTvRecentWinner(null);
       setVictory(null);
       setMatch(created);
-
-      if (hostLiveOnStart && !overridePlayerIds && !overrideSetupPatch) {
-        const defaultClaim =
-          settingsRef.current.defaultPlayerId &&
-          created.players.some((p) => p.id === settingsRef.current.defaultPlayerId && !p.isCpu)
-            ? [settingsRef.current.defaultPlayerId]
-            : [];
-        void createLiveMatchRoom({
-          match: created,
-          deviceId: deviceIdRef.current,
-          deviceName: getSavedDeviceName(),
-          claimedPlayerIds: defaultClaim,
-        })
-          .then((room) => {
-            liveVersionRef.current = room.version;
-            setLiveRoom(room);
-            setLiveRoomCode(room.roomCode);
-            showToast(`Live room ${room.roomCode} started`);
-          })
-          .catch(() => {
-            showToast('Match started locally (live room offline)', true);
-          });
-      }
     },
-    [setup, hostLiveOnStart, showToast]
+    [setup, showToast]
   );
 
   const handleRematch = useCallback(
@@ -2132,33 +1658,9 @@ export default function App() {
         ? [...overridePlayerIds]
         : [...setup.selectedPlayerIds];
       lastFinishRollbackRef.current = null;
-      liveUndoStackRef.current = [];
       setTvRecentWinner(null);
       setVictory(null);
-
-      const room = liveRoomRef.current;
-      if (room && room.hostDeviceId === deviceIdRef.current) {
-        const nextVersion = Math.max(2, liveVersionRef.current + 1, room.version + 1);
-        liveVersionRef.current = nextVersion;
-        const evId = Date.now() + Math.floor(Math.random() * 10000);
-        lastReplayedLiveEventIdRef.current = evId;
-        setMatch(created);
-        void rematchLiveMatchRoom({
-          roomCode: room.roomCode,
-          nextVersion,
-          match: created,
-          hostDeviceId: deviceIdRef.current,
-          hostDeviceName: getSavedDeviceName(),
-          event: { id: evId, kind: 'rematch' },
-        }).catch(() => {
-          showToast('Rematch started locally; live sync failed', true);
-        });
-      } else {
-        setLiveRoomCode('');
-        setLiveRoom(null);
-        setLiveOverrideTurn(false);
-        setMatch(created);
-      }
+      setMatch(created);
     },
     [setup, showToast]
   );
@@ -2182,26 +1684,7 @@ export default function App() {
     const restored = JSON.parse(curr.undoStack[curr.undoStack.length - 1]) as MatchState;
     restored.undoStack = curr.undoStack.slice(0, -1);
     restored._finished = false;
-    liveUndoStackRef.current = [...restored.undoStack];
     setMatch(restored);
-
-    const room = liveRoomRef.current;
-    if (room && liveRoomCodeRef.current) {
-      const nextVersion = Math.max(liveVersionRef.current + 1, room.version + 1);
-      liveVersionRef.current = nextVersion;
-      const evId = Date.now() + Math.floor(Math.random() * 10000);
-      lastReplayedLiveEventIdRef.current = evId;
-      void pushLiveMatchUpdate({
-        roomCode: room.roomCode,
-        version: nextVersion,
-        match: restored,
-        status: 'active',
-        updatedBy: deviceIdRef.current,
-        updatedByName: getSavedDeviceName(),
-        event: { id: evId, kind: 'undo' },
-        winnerSummary: null,
-      }).catch(() => {});
-    }
   }, [showToast]);
 
   const handleUndoFinish = useCallback(() => {
@@ -2257,24 +1740,7 @@ export default function App() {
     const restored = JSON.parse(curr.undoStack[curr.undoStack.length - 1]) as MatchState;
     restored.undoStack = curr.undoStack.slice(0, -1);
     restored._finished = false;
-    liveUndoStackRef.current = [...restored.undoStack];
     setMatch(restored);
-
-    const room = liveRoomRef.current;
-    if (room && room.hostDeviceId === deviceIdRef.current) {
-      const nextVersion = Math.max(2, liveVersionRef.current + 1, room.version + 1);
-      liveVersionRef.current = nextVersion;
-      const evId = Date.now() + Math.floor(Math.random() * 10000);
-      lastReplayedLiveEventIdRef.current = evId;
-      void rematchLiveMatchRoom({
-        roomCode: room.roomCode,
-        nextVersion,
-        match: restored,
-        hostDeviceId: deviceIdRef.current,
-        hostDeviceName: getSavedDeviceName(),
-        event: { id: evId, kind: 'undo' },
-      }).catch(() => {});
-    }
 
     showToast('Last dart undone — back in game');
   }, [showToast]);
@@ -2588,7 +2054,7 @@ export default function App() {
         if (next.currentDarts.length === 3) {
           finishTurn(0);
         }
-        commitLocalAndLiveMatch(next);
+        commitLocalMatch(next);
         return;
       }
 
@@ -2601,7 +2067,7 @@ export default function App() {
           emitImpact(impactKind);
           next.multiplier = 1;
           if (next.currentDarts.length === 3) finishTurn(0);
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
       }
@@ -2645,7 +2111,7 @@ export default function App() {
         next.turnIndex = (next.turnIndex + 1) % next.players.length;
         next.turnStartScore = next.players[next.turnIndex].score;
         next.turnStartOpened = next.players[next.turnIndex].opened;
-        commitLocalAndLiveMatch(next);
+        commitLocalMatch(next);
         return;
       }
 
@@ -2678,7 +2144,7 @@ export default function App() {
           if (next.currentDarts.length === 3) {
             finishTurn(turnTotal);
           }
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
 
@@ -2734,7 +2200,7 @@ export default function App() {
             emitSfx('win');
             emitSetWonVoice(p.name);
             triggerBurst('SET WON!', `${p.name} · Set ${next.currentSet}`, 'gold');
-            commitLocalAndLiveMatch(next);
+            commitLocalMatch(next);
             return;
           }
         } else {
@@ -2753,7 +2219,7 @@ export default function App() {
           emitSfx('win');
           emitLegWonVoice(p.name, turnTotal);
           triggerBurst('LEG WON!', `${p.name} · Leg ${next.currentLeg}`, 'accent');
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
 
@@ -2767,11 +2233,11 @@ export default function App() {
         const turnTotal = next.currentDarts.reduce((s, d) => s + d.score, 0);
         finishTurn(turnTotal);
       }
-      commitLocalAndLiveMatch(next);
+      commitLocalMatch(next);
     },
     [
       beginFeedbackCycle,
-      commitLocalAndLiveMatch,
+      commitLocalMatch,
       emitBustVoice,
       emitCheer,
       emitImpact,
@@ -2942,11 +2408,11 @@ export default function App() {
         next.turnPoints = 0;
         next.turnIndex = (next.turnIndex + 1) % next.players.length;
       }
-      commitLocalAndLiveMatch(next);
+      commitLocalMatch(next);
     },
     [
       beginFeedbackCycle,
-      commitLocalAndLiveMatch,
+      commitLocalMatch,
       emitCalloutVoice,
       emitImpact,
       emitScoreVoice,
@@ -2979,7 +2445,7 @@ export default function App() {
 
       if (next.turnIndex < pool.length - 1) {
         next.turnIndex += 1;
-        commitLocalAndLiveMatch(next);
+        commitLocalMatch(next);
         return;
       }
 
@@ -2987,7 +2453,7 @@ export default function App() {
         if (next.currentHole < 18) {
           next.currentHole += 1;
           next.turnIndex = 0;
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
         const min18 = Math.min(...next.players.map((pl) => pl.totalStrokes));
@@ -3000,14 +2466,14 @@ export default function App() {
           next.turnIndex = 0;
           showToast(`Tied at ${min18}! Playoff Holes 19 & 20.`);
           emitCalloutVoice('Playoff! Holes 19 and 20!', 'high', 'playoff');
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
       } else if (next.playoffMode === '19_20') {
         if (next.currentHole < 20) {
           next.currentHole += 1;
           next.turnIndex = 0;
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
         const min20 = Math.min(...pool.map((pl) => pl.totalStrokes));
@@ -3022,7 +2488,7 @@ export default function App() {
           next.turnIndex = 0;
           showToast('Still tied! Sudden Death begins.');
           emitCalloutVoice('Sudden death!', 'high', 'sudden_death');
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
       } else if (next.playoffMode === 'sudden_death') {
@@ -3041,7 +2507,7 @@ export default function App() {
             'high',
             'sudden_death'
           );
-          commitLocalAndLiveMatch(next);
+          commitLocalMatch(next);
           return;
         }
       }
@@ -3121,7 +2587,7 @@ export default function App() {
         scoreboard
       );
     },
-    [commitLocalAndLiveMatch, emitCalloutVoice, finishMatchAndSave, showToast, triggerBurst]
+    [commitLocalMatch, emitCalloutVoice, finishMatchAndSave, showToast, triggerBurst]
   );
 
   const handleGolfHoleResult = useCallback(
@@ -3182,10 +2648,10 @@ export default function App() {
         next.currentDarts = [];
         applyGolfResult(next, best);
       } else {
-        commitLocalAndLiveMatch(next);
+        commitLocalMatch(next);
       }
     },
-    [applyGolfResult, beginFeedbackCycle, commitLocalAndLiveMatch, emitCalloutVoice, emitSfx]
+    [applyGolfResult, beginFeedbackCycle, commitLocalMatch, emitCalloutVoice, emitSfx]
   );
 
   // Killer Handler (FIXED from duplicate function name bug!)
@@ -3325,11 +2791,11 @@ export default function App() {
         }
         next.turnIndex = nextIdx;
       }
-      commitLocalAndLiveMatch(next);
+      commitLocalMatch(next);
     },
     [
       beginFeedbackCycle,
-      commitLocalAndLiveMatch,
+      commitLocalMatch,
       emitCalloutVoice,
       emitCheer,
       emitImpact,
@@ -3559,7 +3025,7 @@ export default function App() {
                   next.turnIndex = next.scramStopperIdx;
                   showToast(`All closed! ${next.players[next.scramStopperIdx].name} is now Stopper.`);
                   emitCalloutVoice('All closed! Switch roles!', 'high', 'all_closed');
-                  commitLocalAndLiveMatch(next);
+                  commitLocalMatch(next);
                   return;
                 }
                 finishExtraMatch(next);
@@ -3700,11 +3166,11 @@ export default function App() {
         }
       }
 
-      commitLocalAndLiveMatch(next);
+      commitLocalMatch(next);
     },
     [
       beginFeedbackCycle,
-      commitLocalAndLiveMatch,
+      commitLocalMatch,
       emitCalloutVoice,
       emitImpact,
       emitScoreVoice,
@@ -3720,7 +3186,6 @@ export default function App() {
   useEffect(() => {
     if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
     if (!match || match._finished) return;
-    if (liveRoom && liveRoom.hostDeviceId !== deviceId) return;
 
     const active =
       match.mode === 'golf'
@@ -3796,8 +3261,6 @@ export default function App() {
     };
   }, [
     match,
-    liveRoom,
-    deviceId,
     handleX01Dart,
     handleCricketDart,
     handleKillerDart,
@@ -3811,31 +3274,26 @@ export default function App() {
     if (!match) return;
     if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
     VoiceCaller.clear();
-    const isGuestLeave = Boolean(liveRoom && liveRoom.hostDeviceId !== deviceId);
-    if (!isGuestLeave) {
-      const entry: SavedGameEntry = {
-        id: match._saveId,
-        label: getSavedGameLabel(match),
-        playersLabel: match.players.map((p) => p.name).join(' vs '),
-        savedAt: new Date().toLocaleDateString(undefined, {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-        matchData: JSON.parse(JSON.stringify(match)),
-      };
-      const nextSaved = [entry, ...savedGames.filter((g) => g.id !== entry.id)];
-      setSavedGames(nextSaved);
-      persistSavedGames(nextSaved);
-    }
-    setLiveRoomCode('');
-    setLiveRoom(null);
+    const entry: SavedGameEntry = {
+      id: match._saveId,
+      label: getSavedGameLabel(match),
+      playersLabel: match.players.map((p) => p.name).join(' vs '),
+      savedAt: new Date().toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      matchData: JSON.parse(JSON.stringify(match)),
+    };
+    const nextSaved = [entry, ...savedGames.filter((g) => g.id !== entry.id)];
+    setSavedGames(nextSaved);
+    persistSavedGames(nextSaved);
     persistActiveMatch(null);
     setMatch(null);
     setConfirmQuitOpen(false);
-    showToast(isGuestLeave ? 'Left live match' : 'Game saved. Resume anytime from Play.');
-  }, [match, savedGames, liveRoom, deviceId, showToast]);
+    showToast('Game saved. Resume anytime from Play.');
+  }, [match, savedGames, showToast]);
 
   const handleAbandonMatch = useCallback(() => {
     if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
@@ -3845,8 +3303,6 @@ export default function App() {
       setSavedGames(nextSaved);
       persistSavedGames(nextSaved);
     }
-    setLiveRoomCode('');
-    setLiveRoom(null);
     persistActiveMatch(null);
     setMatch(null);
     setConfirmQuitOpen(false);
@@ -4245,11 +3701,6 @@ export default function App() {
   const handleOpenChampionshipHall = useCallback(() => {
     setStatsOpenHallToken((t) => t + 1);
     setActiveTab('stats');
-  }, []);
-
-  const handleOverrideLiveTurn = useCallback(() => {
-    SoundFX.tap();
-    setLiveOverrideTurn(true);
   }, []);
 
   const handleOpenMatchStats = useCallback((focusId?: string) => {
@@ -4724,27 +4175,6 @@ export default function App() {
                     whileTap={{ scale: 0.9 }}
                     onClick={() => {
                       SoundFX.tap();
-                      setLiveModalOpen(true);
-                    }}
-                    aria-label="Live multi-phone room"
-                    className={`h-8 rounded-xl flex items-center justify-center border transition-colors ${
-                      liveRoom
-                        ? 'px-2 gap-1 bg-emerald-950/65 border-emerald-500/50 text-emerald-300'
-                        : 'w-8 surface-key border-transparent text-zinc-200'
-                    }`}
-                  >
-                    <Wifi className="w-3.5 h-3.5 shrink-0" />
-                    {liveRoom && (
-                      <span className="font-mono-stat text-[10px] font-black tracking-wider">
-                        {liveRoom.roomCode}
-                      </span>
-                    )}
-                  </motion.button>
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.9 }}
-                    onClick={() => {
-                      SoundFX.tap();
                       setMatchStatsFocusId(null);
                       setMatchStatsOpen(true);
                     }}
@@ -4901,9 +4331,6 @@ export default function App() {
                     compact
                     lowPower={isLowPower}
                     playerPreferredDoubles={playerPreferredDoubles}
-                    liveLocked={liveTurnGate.locked}
-                    liveTurnOwnerLabel={liveTurnGate.ownerLabel}
-                    onOverrideLiveTurn={handleOverrideLiveTurn}
                     onSetMultiplier={handleSetMultiplier}
                     onUndo={handleUndo}
                     onX01Dart={handleX01Dart}
@@ -5128,15 +4555,6 @@ export default function App() {
                       soundEnabled={settings.soundEnabled}
                       showTournamentBracket={settings.showTournamentBracket !== false}
                       onToggleSound={toggleSound}
-                      hostLiveEnabled={hostLiveOnStart}
-                      onToggleHostLive={() => {
-                        SoundFX.tap();
-                        setHostLiveOnStart((prev) => !prev);
-                      }}
-                      onOpenLiveModal={() => {
-                        SoundFX.tap();
-                        setLiveModalOpen(true);
-                      }}
                       onOpenWatchTv={() => {
                         SoundFX.tap();
                         setTvWatchRoomCode(
@@ -5145,7 +4563,6 @@ export default function App() {
                         setTvOverlayOpen(true);
                       }}
                       activeClubName={isClubMode ? activeClub?.name : null}
-                      liveRoomCode={liveRoom?.roomCode || null}
                     />
                   ) : activeTab === 'players' ? (
                     <Suspense fallback={null}>
@@ -5639,23 +5056,17 @@ export default function App() {
                   }}
                   className="w-full py-3.5 rounded-xl accent-btn font-bold text-sm min-h-[48px]"
                 >
-                  {liveRoom && liveRoom.hostDeviceId === deviceId
-                    ? 'Rematch (Syncs All Phones)'
-                    : setup.rematchAlternateStarter !== false &&
-                        (victory.playerOrderIds?.length ?? setup.selectedPlayerIds.length) > 1
-                      ? 'Rematch (Alternate Starter)'
-                      : 'Play Rematch'}
+                  {setup.rematchAlternateStarter !== false &&
+                  (victory.playerOrderIds?.length ?? setup.selectedPlayerIds.length) > 1
+                    ? 'Rematch (Alternate Starter)'
+                    : 'Play Rematch'}
                 </motion.button>
               )}
               <div className="grid grid-cols-2 gap-2">
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.96 }}
-                  disabled={
-                    !match ||
-                    match.undoStack.length === 0 ||
-                    Boolean(liveRoom && liveRoom.hostDeviceId !== deviceId)
-                  }
+                  disabled={!match || match.undoStack.length === 0}
                   onClick={handleUndoFinish}
                   className="py-3 px-2 rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-sm min-h-[46px] disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
                 >
@@ -5669,8 +5080,6 @@ export default function App() {
                     SoundFX.stopVictorySong();
                     lastFinishRollbackRef.current = null;
                     setVictory(null);
-                    setLiveRoomCode('');
-                    setLiveRoom(null);
                     setMatch(null);
                   }}
                   className="py-3 px-2 rounded-xl surface-key text-zinc-200 font-bold text-sm min-h-[46px]"
@@ -5835,22 +5244,6 @@ export default function App() {
               setTvWatchRoomCode(null);
               setTvOverlayOpen(true);
             }}
-            onNotify={showToast}
-          />
-        )}
-
-        {/* Live Multi-Phone Match Modal */}
-        {liveModalOpen && (
-          <LiveMatchModal
-            open={liveModalOpen}
-            onClose={() => setLiveModalOpen(false)}
-            liveRoom={liveRoom}
-            deviceId={deviceId}
-            hasActiveMatch={Boolean(match && !match._finished)}
-            onHostCurrentMatch={handleHostCurrentMatch}
-            onJoinRoomByCode={handleJoinLiveRoomByCode}
-            onUpdateMySeats={handleUpdateMyLiveSeats}
-            onLeaveLiveRoom={handleLeaveLiveRoom}
             onNotify={showToast}
           />
         )}
