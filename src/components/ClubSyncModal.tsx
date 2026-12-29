@@ -6,8 +6,8 @@ import {
   Copy,
   Crown,
   Link2,
+  LogOut,
   Plus,
-  RefreshCw,
   Trash2,
   Upload,
   Users,
@@ -69,6 +69,14 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<'code' | 'link' | null>(null);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [confirmReclaim, setConfirmReclaim] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmLeave(false);
+      setConfirmReclaim(false);
+    }
+  }, [open, activeClub?.id]);
 
   useEffect(() => {
     if (initialJoinCode) setJoinCode(initialJoinCode);
@@ -311,15 +319,51 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
               )}
             </div>
 
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onLeaveClub()}
-              className="w-full py-2.5 rounded-xl surface-key text-xs font-bold text-zinc-200 min-h-[42px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Switch Club / Local Mode
-            </button>
+            {!confirmLeave ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmLeave(true)}
+                className="w-full py-2.5 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/45 text-xs font-bold text-rose-300 hover:text-rose-200 min-h-[42px] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Leave Club
+              </button>
+            ) : (
+              <div className="rounded-xl bg-rose-950/45 border border-rose-500/50 p-3 space-y-2.5">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-rose-200">
+                    Leave {activeClub.name}?
+                  </div>
+                  <p className="text-[11px] text-rose-100/80 leading-snug">
+                    This phone will disconnect from this club and switch back to local stats. You&apos;ll need code{' '}
+                    <span className="font-mono-stat font-bold text-white">{activeClub.id}</span> to rejoin.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmLeave(false)}
+                    className="px-3.5 py-2 rounded-lg surface-key text-xs font-bold text-zinc-200 min-h-[38px]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmLeave(false);
+                      void onLeaveClub();
+                    }}
+                    className="flex-1 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold min-h-[38px] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    {busy ? 'Leaving...' : 'Leave Club'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-4">

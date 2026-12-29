@@ -16,3 +16,4 @@
 - Added the Daily 57 Combine routine in Practice (Shanghai 10–15, Doubles D1–D20 + Bull, Shanghai 15–20) with grading tiers, daily streaks, Trends charts, and a direct shortcut from Practice
 - Added a 3-stage Daily Practice Mode (Power Scoring at 20 or 19, Doubles Clock counting toward Doubles Clock records and stats, and a 10-target Checkout Ladder) with daily streaks and trend tracking
 - Reframed the 57-dart JDC Challenge as a periodic Benchmark Test showing days since last test instead of a daily streak
+- Replaced the Switch Club button with a red Leave Club button and confirmation prompt to prevent leaving by accident

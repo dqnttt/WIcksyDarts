@@ -4176,9 +4176,9 @@ export default function App() {
     try {
       await leaveSharedClub(deviceId, activeClubId, myRole);
       setActiveClubId('');
-      showToast('Switched to local device stats');
+      showToast('Left club · Using local device stats');
     } catch {
-      showToast('Could not switch club', true);
+      showToast('Could not leave club', true);
     } finally {
       setClubBusy(false);
     }
