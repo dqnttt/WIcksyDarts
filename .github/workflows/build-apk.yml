@@ -333,31 +333,103 @@ jobs:
             echo "::warning::Add ANDROID_DEBUG_KEYSTORE_BASE64 in repo Secrets for seamless APK upgrades."
           fi
 
-          TRIMMED_MANUAL=$(printf '%s' "${MANUAL_NOTES:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-          CHANGES=""
-          if [ -n "$TRIMMED_MANUAL" ]; then
-            CHANGES="$TRIMMED_MANUAL"
-          else
-            git fetch --tags --force >/dev/null 2>&1 || true
-            PREV_TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --json tagName,isDraft \
-              --jq '[.[] | select(.isDraft == false)][0].tagName // ""' 2>/dev/null || true)
+          node - <<'EOF'
+          const fs = require('fs');
+          const { execSync } = require('child_process');
 
-            if [ -n "$PREV_TAG" ] && git rev-parse --verify "${PREV_TAG}^{commit}" >/dev/null 2>&1; then
-              CHANGES=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" | sed -E 's/^- (refactor|feat|fix|chore|perf|style|docs|build|ci|test|revert)(\([^)]*\))?!?:[[:space:]]*/- /i; /^[[:space:]]*$/d')
-            else
-              CHANGES=$(git log -n 10 --no-merges --pretty=format:"- %s" | sed -E 's/^- (refactor|feat|fix|chore|perf|style|docs|build|ci|test|revert)(\([^)]*\))?!?:[[:space:]]*/- /i; /^[[:space:]]*$/d')
-            fi
+          function run(cmd) {
+            try {
+              return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+            } catch {
+              return '';
+            }
+          }
 
-            if [ -z "$CHANGES" ]; then
-              CHANGES="- Maintenance update and bug fixes"
-            fi
-          fi
+          function cleanLine(raw) {
+            let line = String(raw || '').trim();
+            if (!line) return '';
+            line = line.replace(/<!--[\s\S]*?-->/g, '').trim();
+            if (!line) return '';
+            if (/^#+\s/.test(line)) return '';
+            if (/^(?:bundle\s*sha-?256|sha-?256)\s*[:=]/i.test(line)) return '';
+            if (/^supports\s+instant\s+in-app\s+ota\s+updates/i.test(line)) return '';
+            if (/^\(?\s*note:\s*add\s+android_debug_keystore_base64/i.test(line)) return '';
+            line = line.replace(/^[-*•]\s+/, '');
+            line = line.replace(
+              /^(refactor|feat|fix|chore|perf|style|docs|build|ci|test|revert)(\([^)]*\))?!?\s*:\s*/i,
+              ''
+            ).trim();
+            return line ? `- ${line}` : '';
+          }
 
-          {
-            echo "What's new in v${NEXT_VER}:"
-            echo ""
-            printf '%s\n' "$CHANGES"
-          } > /tmp/release-notes.md
+          function dedupe(lines) {
+            const seen = new Set();
+            const out = [];
+            for (const item of lines) {
+              const cleaned = cleanLine(item);
+              if (!cleaned) continue;
+              const key = cleaned.toLowerCase();
+              if (seen.has(key)) continue;
+              seen.add(key);
+              out.push(cleaned);
+            }
+            return out;
+          }
+
+          const manualNotes = (process.env.MANUAL_NOTES || '').trim();
+          const repo = process.env.GITHUB_REPOSITORY || '';
+          const nextVer = process.env.NEXT_VER || '';
+          let bullets = [];
+
+          if (manualNotes) {
+            bullets = manualNotes.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          } else {
+            run('git fetch --tags --force');
+            const prevTag = run(
+              `gh release list --repo "${repo}" --limit 10 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName // ""'`
+            );
+            const hasPrevTag = Boolean(prevTag && run(`git rev-parse --verify "${prevTag}^{commit}"`));
+
+            // 1. Prefer newly added bullets from WHATS_NEW.md since the last release
+            if (fs.existsSync('WHATS_NEW.md')) {
+              const hadFileAtPrev =
+                hasPrevTag && Boolean(run(`git cat-file -e "${prevTag}:WHATS_NEW.md" && echo yes`));
+
+              if (hadFileAtPrev) {
+                const diffOut = run(`git diff -U0 "${prevTag}..HEAD" -- WHATS_NEW.md`);
+                const addedLines = diffOut
+                  .split(/\r?\n/)
+                  .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
+                  .map((l) => l.slice(1).trim())
+                  .filter((l) => /^[-*•]\s+/.test(l));
+                bullets = dedupe(addedLines);
+              } else {
+                const fileText = fs.readFileSync('WHATS_NEW.md', 'utf8');
+                const fileLines = fileText
+                  .split(/\r?\n/)
+                  .map((l) => l.trim())
+                  .filter((l) => /^[-*•]\s+/.test(l));
+                bullets = dedupe(fileLines);
+              }
+            }
+
+            // 2. Fallback to full commit subjects + bodies since the last release
+            if (bullets.length === 0) {
+              const logCmd = hasPrevTag
+                ? `git log "${prevTag}..HEAD" --no-merges --pretty=format:"%s%n%b%n"`
+                : 'git log -n 15 --no-merges --pretty=format:"%s%n%b%n"';
+              const logOut = run(logCmd);
+              bullets = dedupe(logOut.split(/\r?\n/));
+            }
+
+            if (bullets.length === 0) {
+              bullets = ['- Maintenance update and bug fixes'];
+            }
+          }
+
+          const body = `What's new in v${nextVer}:\n\n${bullets.join('\n')}\n`;
+          fs.writeFileSync('/tmp/release-notes.md', body, 'utf8');
+          EOF
 
           gh release create "v${NEXT_VER}" "Wicksy Darts.apk" "web-bundle.zip" \
             --repo "$GITHUB_REPOSITORY" \

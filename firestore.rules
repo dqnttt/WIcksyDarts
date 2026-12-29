@@ -52,10 +52,15 @@ service cloud.firestore {
 
     function isValidClub(data) {
       return data.keys().hasAll(['id', 'name', 'ownerUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'ownerUid', 'playerOrder', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id.size() >= 4 && data.id.size() <= 32 && data.id.matches('^[a-zA-Z0-9_-]+$') &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid.matches('^[a-zA-Z0-9_-]+$') &&
+        (!('playerOrder' in data) || (
+          data.playerOrder is list &&
+          data.playerOrder.size() <= 50 &&
+          (data.playerOrder.size() == 0 || data.playerOrder[0] is string)
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -205,7 +210,7 @@ service cloud.firestore {
         incoming().ownerUid == existing().ownerUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'playerOrder', 'updatedAt']);
       allow delete: if false;
 
       match /members/{memberUid} {

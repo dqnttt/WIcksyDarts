@@ -17,6 +17,7 @@ export interface ClubInfo {
   id: string;
   name: string;
   ownerUid: string;
+  playerOrder?: string[];
 }
 
 export interface ClubMemberInfo {
@@ -675,6 +676,28 @@ export async function deleteClubPlayer(clubId: string, playerId: string): Promis
     await deleteDoc(doc(db, 'clubs', clubId, 'players', pid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateClubPlayerOrder(
+  clubId: string,
+  playerOrder: string[]
+): Promise<void> {
+  const path = `clubs/${clubId}`;
+  const cleanOrder = Array.from(
+    new Set(
+      playerOrder
+        .filter((id) => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => sanitizeId(id, 80))
+    )
+  ).slice(0, 50);
+  try {
+    await updateDoc(doc(db, 'clubs', clubId), {
+      playerOrder: cleanOrder,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

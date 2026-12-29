@@ -50,6 +50,7 @@ import {
   saveActiveClubId,
   saveDeviceName,
   updateClubMatch,
+  updateClubPlayerOrder,
   uploadClubMatch,
   uploadClubPracticeSession,
   upsertClubPlayer,
@@ -494,14 +495,24 @@ export default function App() {
 
   const isClubMode = Boolean(activeClubId && activeClub && clubLoaded);
 
-  const syncedClubPlayers = useMemo(
-    () =>
-      buildAllVirtualPlayersFromHistory(
-        clubPlayerDocs.map((cp) => clubPlayerDocToProfile(cp)),
-        clubMatches
-      ),
-    [clubPlayerDocs, clubMatches]
-  );
+  const syncedClubPlayers = useMemo(() => {
+    const order = activeClub?.playerOrder;
+    const orderedDocs =
+      Array.isArray(order) && order.length > 0
+        ? [...clubPlayerDocs].sort((a, b) => {
+            const idxA = order.indexOf(a.id);
+            const idxB = order.indexOf(b.id);
+            if (idxA === -1 && idxB === -1) return 0;
+            if (idxA === -1) return 1;
+            if (idxB === -1) return -1;
+            return idxA - idxB;
+          })
+        : clubPlayerDocs;
+    return buildAllVirtualPlayersFromHistory(
+      orderedDocs.map((cp) => clubPlayerDocToProfile(cp)),
+      clubMatches
+    );
+  }, [clubPlayerDocs, clubMatches, activeClub?.playerOrder]);
 
   const activePlayers = isClubMode ? syncedClubPlayers : players;
   const activeHistory = isClubMode ? clubMatches : history;
@@ -3556,6 +3567,35 @@ export default function App() {
     showToast('Player removed');
   }, [confirmDeletePlayer, isClubMode, activeClubId, players, showToast]);
 
+  const handleMoveRosterPlayer = useCallback(
+    (playerId: string, dir: -1 | 1) => {
+      SoundFX.tap();
+      if (isClubMode && activeClubId) {
+        const currentIds = syncedClubPlayers.map((p) => p.id);
+        const idx = currentIds.indexOf(playerId);
+        const target = idx + dir;
+        if (idx === -1 || target < 0 || target >= currentIds.length) return;
+        const nextIds = [...currentIds];
+        const [moved] = nextIds.splice(idx, 1);
+        nextIds.splice(target, 0, moved);
+        setActiveClub((prev) => (prev ? { ...prev, playerOrder: nextIds } : prev));
+        updateClubPlayerOrder(activeClubId, nextIds).catch(() =>
+          showToast('Could not save player order to club', true)
+        );
+        return;
+      }
+      const list = [...playersRef.current];
+      const idx = list.findIndex((p) => p.id === playerId);
+      const target = idx + dir;
+      if (idx === -1 || target < 0 || target >= list.length) return;
+      const [moved] = list.splice(idx, 1);
+      list.splice(target, 0, moved);
+      setPlayers(list);
+      persistPlayers(list);
+    },
+    [isClubMode, activeClubId, syncedClubPlayers, showToast]
+  );
+
   const handleClearPlayerHeatmap = useCallback(
     (playerId: string, mode: HeatmapFilterMode = 'x01') => {
       if (isClubMode) {
@@ -4682,6 +4722,7 @@ export default function App() {
                       onAddPlayer={openNewPlayerModal}
                       onEditPlayer={openEditPlayerModal}
                       onDeletePlayer={(p) => setConfirmDeletePlayer(p)}
+                      onMovePlayer={handleMoveRosterPlayer}
                       onUpdatePreferredDouble={handleUpdatePlayerPreferredDouble}
                       onClearPlayerHeatmap={handleClearPlayerHeatmap}
                     />

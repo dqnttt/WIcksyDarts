@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Award, BarChart2, Pencil, Plus, Smartphone, Trash2 } from 'lucide-react';
+import { Award, BarChart2, ChevronDown, ChevronUp, Pencil, Plus, Smartphone, Trash2 } from 'lucide-react';
 import { getUnlockedBadgeCount } from '../achievements';
 import { getInitials } from '../engine';
 import type { HeatmapFilterMode, MatchHistoryItem, PlayerProfile, PreferredDouble } from '../types';
@@ -18,6 +18,7 @@ interface PlayersViewProps {
   onAddPlayer: () => void;
   onEditPlayer: (player: PlayerProfile) => void;
   onDeletePlayer: (player: PlayerProfile) => void;
+  onMovePlayer?: (playerId: string, dir: -1 | 1) => void;
   onUpdatePreferredDouble: (playerId: string, pref: PreferredDouble) => void;
   onClearPlayerHeatmap: (playerId: string, mode: HeatmapFilterMode) => void;
 }
@@ -33,6 +34,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
   onAddPlayer,
   onEditPlayer,
   onDeletePlayer,
+  onMovePlayer,
   onUpdatePreferredDouble,
   onClearPlayerHeatmap,
 }) => {
@@ -52,6 +54,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
           </h1>
           <p className="text-xs text-zinc-400 mt-1 font-mono-stat">
             {players.length} {players.length === 1 ? 'profile' : 'profiles'} {clubName ? 'synced' : 'saved'}
+            {players.length > 1 && onMovePlayer ? ' · order applies app-wide' : ''}
           </p>
         </div>
         <motion.button
@@ -79,48 +82,85 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
           return (
             <motion.div
               key={p.id}
+              layout
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: idx * 0.04, duration: 0.22 }}
-              className="surface-card rounded-2xl p-4 space-y-3.5"
+              transition={{
+                layout: { type: 'spring', stiffness: 420, damping: 32 },
+                delay: idx * 0.03,
+                duration: 0.2,
+              }}
+              className="surface-card rounded-2xl p-4 space-y-3"
             >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className="w-11 h-11 rounded-xl flex items-center justify-center font-display text-xl font-black text-white shrink-0"
-                    style={{ backgroundColor: p.color }}
-                  >
-                    {getInitials(p.name)}
+              {((players.length > 1 && onMovePlayer) || onSetDefaultPlayer) && (
+                <div className="flex items-center justify-between gap-2 pb-2 hairline-b">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {players.length > 1 && onMovePlayer && (
+                      <span className="font-mono-stat text-[11px] font-bold text-zinc-500 tabular-nums">
+                        #{String(idx + 1).padStart(2, '0')}
+                      </span>
+                    )}
+                    {onSetDefaultPlayer && (
+                      <button
+                        type="button"
+                        onClick={() => onSetDefaultPlayer(p.id)}
+                        aria-label={
+                          defaultPlayerId === p.id
+                            ? `${p.name} is this phone's default player`
+                            : `Set ${p.name} as this phone's default player`
+                        }
+                        className={`px-2 py-1 rounded-md border text-[10px] font-bold inline-flex items-center gap-1 min-h-[28px] shrink-0 whitespace-nowrap transition-colors ${
+                          defaultPlayerId === p.id
+                            ? 'accent-soft accent-text border-current/40'
+                            : 'bg-white/[0.04] text-zinc-400 hover:text-white border-white/[0.08]'
+                        }`}
+                      >
+                        <Smartphone className="w-3 h-3 shrink-0" />
+                        {defaultPlayerId === p.id ? 'This phone' : 'Set as my phone'}
+                      </button>
+                    )}
                   </div>
-                  <div className="min-w-0">
-                    <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
-                      {p.name}
-                    </h2>
-                    <p className="text-xs text-zinc-400 mt-1 font-mono-stat truncate">
-                      {p.wins}W/{p.gamesPlayed}G · {winRate}% · Out:{' '}
-                      <span className="accent-text font-semibold">{prefLabel}</span>
-                    </p>
-                  </div>
+                  {players.length > 1 && onMovePlayer && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => onMovePlayer(p.id, -1)}
+                        aria-label={`Move ${p.name} up`}
+                        className="w-8 h-7 rounded-lg surface-key text-zinc-300 hover:text-white disabled:opacity-25 disabled:pointer-events-none flex items-center justify-center transition-colors"
+                      >
+                        <ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === players.length - 1}
+                        onClick={() => onMovePlayer(p.id, 1)}
+                        aria-label={`Move ${p.name} down`}
+                        className="w-8 h-7 rounded-lg surface-key text-zinc-300 hover:text-white disabled:opacity-25 disabled:pointer-events-none flex items-center justify-center transition-colors"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                {onSetDefaultPlayer && (
-                  <button
-                    type="button"
-                    onClick={() => onSetDefaultPlayer(p.id)}
-                    aria-label={
-                      defaultPlayerId === p.id
-                        ? `${p.name} is this phone's default player`
-                        : `Set ${p.name} as this phone's default player`
-                    }
-                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 min-h-[34px] shrink-0 whitespace-nowrap transition-colors ${
-                      defaultPlayerId === p.id
-                        ? 'accent-soft accent-text border-current/40'
-                        : 'surface-key text-zinc-400 hover:text-white border-transparent'
-                    }`}
-                  >
-                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                    {defaultPlayerId === p.id ? 'This phone' : 'My phone'}
-                  </button>
-                )}
+              )}
+
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="w-11 h-11 rounded-xl flex items-center justify-center font-display text-xl font-black text-white shrink-0"
+                  style={{ backgroundColor: p.color }}
+                >
+                  {getInitials(p.name)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none truncate">
+                    {p.name}
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-1 font-mono-stat truncate">
+                    {p.wins}W/{p.gamesPlayed}G · {winRate}% · Out:{' '}
+                    <span className="accent-text font-semibold">{prefLabel}</span>
+                  </p>
+                </div>
               </div>
 
               <div className="grid grid-cols-3 divide-x divide-white/[0.08] py-2.5 hairline-t hairline-b">
