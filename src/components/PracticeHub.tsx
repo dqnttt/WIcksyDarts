@@ -1,16 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronRight, Flame, Play, Smartphone, Target, Timer, Trash2, TrendingUp } from 'lucide-react';
+import {
+  Award,
+  CalendarCheck,
+  ChevronRight,
+  Flame,
+  Play,
+  Smartphone,
+  Target,
+  Timer,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
 import { SoundFX } from '../audio';
 import {
   type ActivePracticeConfig,
   type CheckoutRangeId,
   createEmptyPracticeBests,
+  DAILY_PRACTICE_CHECKOUT_MAX_SCORE,
+  DAILY_PRACTICE_STANDARD_CHECKOUTS,
   getAdjacentBoardNumbers,
+  getDailyCombineStatus,
+  getDailyCombineTier,
+  getDailyPracticeStatus,
+  getDaysSinceLastBenchmark,
+  getNextDailyCombineTier,
   getPlayerColorPalette,
   isValidCheckoutTarget,
   type PracticeKind,
-  type PracticeSessionRecord,
   type PracticeStore,
   SCORING_DRILL_PRESETS,
   type ScoringDrillId,
@@ -29,6 +47,7 @@ interface PracticeHubProps {
   onDeleteSession?: (id: string) => void;
   onReassignSession?: (sessionId: string, newPlayer: PlayerProfile) => void;
   onOpenPracticeHistory?: () => void;
+  onOpenDailyTrends?: (playerId: string, mode?: PracticeKind) => void;
 }
 
 const PRACTICE_TABS: Array<{
@@ -36,8 +55,10 @@ const PRACTICE_TABS: Array<{
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'doubles_clock', label: 'Dbl Clock', Icon: Timer },
-  { id: 'checkout', label: 'Checkouts', Icon: Target },
+  { id: 'daily_practice', label: 'Daily', Icon: CalendarCheck },
+  { id: 'daily_combine', label: 'Bench', Icon: Award },
+  { id: 'doubles_clock', label: 'Doubles', Icon: Timer },
+  { id: 'checkout', label: 'Outs', Icon: Target },
   { id: 'scoring', label: 'Scoring', Icon: TrendingUp },
 ];
 
@@ -52,8 +73,9 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
   onDeleteSession,
   onReassignSession,
   onOpenPracticeHistory,
+  onOpenDailyTrends,
 }) => {
-  const [kind, setKind] = useState<PracticeKind>('doubles_clock');
+  const [kind, setKind] = useState<PracticeKind>('daily_practice');
   const [playerId, setPlayerId] = useState<string>(() => {
     if (defaultPlayerId && players.some((p) => p.id === defaultPlayerId)) {
       return defaultPlayerId;
@@ -71,6 +93,11 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
   const selectedSession = selectedSessionId
     ? practiceStore.sessions.find((s) => s.id === selectedSessionId) ?? null
     : null;
+
+  // Daily Practice 3-stage options
+  const [dailyPracticeTarget, setDailyPracticeTarget] = useState<20 | 19>(20);
+  const [dailyPracticeIncludeBull, setDailyPracticeIncludeBull] = useState<boolean>(false);
+  const [dailyPracticeCheckoutMode, setDailyPracticeCheckoutMode] = useState<'standard' | 'random'>('standard');
 
   // Checkout options
   const [checkoutRange, setCheckoutRange] = useState<CheckoutRangeId>('41-100');
@@ -102,6 +129,15 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
 
   const savedPractices = practiceStore.savedPractices ?? [];
   const recentForPlayer = practiceStore.sessions.slice(0, 6);
+  const dailyPracticeStatus = getDailyPracticeStatus(practiceStore.sessions, effectivePlayerId);
+  const dailyStatus = getDailyCombineStatus(practiceStore.sessions, effectivePlayerId);
+  const daysSinceBenchmark = getDaysSinceLastBenchmark(practiceStore.sessions, effectivePlayerId);
+  const bestDailyScore = bests.bestDailyCombineScore;
+  const dailyTierInfo = getNextDailyCombineTier(bestDailyScore ?? 0);
+  const lastDailyTier =
+    typeof dailyStatus.lastSession?.details?.totalPoints === 'number'
+      ? getDailyCombineTier(dailyStatus.lastSession.details.totalPoints)
+      : null;
 
   const handleLaunch = () => {
     if (!effectivePlayerId) return;
@@ -117,6 +153,9 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
       scoringDrill,
       scoringCustomTarget,
       scoringCustomDarts,
+      dailyPracticeTarget,
+      dailyPracticeIncludeBull,
+      dailyPracticeCheckoutMode,
     });
   };
 
@@ -274,7 +313,7 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
       </section>
 
       {/* Practice Mode Selector */}
-      <div className="grid grid-cols-3 gap-1 surface-inset p-1 rounded-xl">
+      <div className="grid grid-cols-5 gap-1 surface-inset p-1 rounded-xl">
         {PRACTICE_TABS.map(({ id, label, Icon }) => {
           const active = kind === id;
           return (
@@ -285,7 +324,7 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
                 SoundFX.tap();
                 setKind(id);
               }}
-              className={`relative py-2.5 px-1 rounded-lg text-[11px] font-bold min-h-[42px] inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+              className={`relative py-2 px-0.5 rounded-lg text-[10px] font-bold min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors whitespace-nowrap ${
                 active ? 'text-[var(--accent-contrast)]' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -297,7 +336,7 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
                 />
               )}
               <Icon className="w-3.5 h-3.5 relative z-10 shrink-0" />
-              <span className="relative z-10 truncate">{label}</span>
+              <span className="relative z-10 leading-none">{label}</span>
             </button>
           );
         })}
@@ -305,6 +344,325 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
 
       {/* Mode Configuration Card */}
       <AnimatePresence mode="wait">
+        {kind === 'daily_practice' && (
+          <motion.section
+            key="cfg-daily-practice"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="surface-card rounded-2xl p-4 space-y-3.5"
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${
+                      dailyPracticeStatus.doneToday
+                        ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+                        : 'accent-soft border-current/35 accent-text'
+                    }`}
+                  >
+                    {dailyPracticeStatus.doneToday ? 'Done Today' : 'Ready Today'}
+                  </span>
+                  {dailyPracticeStatus.streakDays > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 font-mono-stat">
+                      <Flame className="w-3.5 h-3.5" />
+                      {dailyPracticeStatus.streakDays}d streak
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none mt-2">
+                  Daily Practice Mode
+                </h3>
+                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                  Three focused stages every day: Power Scoring, Doubles Clock, and Checkout Ladder.
+                </p>
+              </div>
+              {(bests.bestDailyPracticeScoring3DA !== null || bests.bestDailyPracticeCheckoutScore !== null) && (
+                <div className="text-right shrink-0 tabular-nums space-y-0.5">
+                  <div className="text-[10px] text-zinc-400">Personal Bests</div>
+                  <div className="font-mono-stat text-xs font-bold text-white">
+                    {bests.bestDailyPracticeScoring3DA !== null
+                      ? `${bests.bestDailyPracticeScoring3DA.toFixed(1)} 3DA`
+                      : '— 3DA'}
+                  </div>
+                  <div className="font-mono-stat text-xs font-bold text-amber-300">
+                    {bests.bestDailyPracticeCheckoutScore !== null
+                      ? `${bests.bestDailyPracticeCheckoutScore}/${DAILY_PRACTICE_CHECKOUT_MAX_SCORE} CO`
+                      : `—/${DAILY_PRACTICE_CHECKOUT_MAX_SCORE} CO`}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Stage 1 Target */}
+            <div className="surface-inset rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-white">1. Power Scoring · 30 Darts</div>
+                  <div className="text-[11px] text-zinc-400">10 visits at one target · S=1× D=2× T=3×</div>
+                </div>
+                <div className="inline-flex p-0.5 rounded-lg bg-[#0d0d10] border border-white/[0.08] shrink-0">
+                  {([20, 19] as const).map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => {
+                        SoundFX.tap();
+                        setDailyPracticeTarget(num);
+                      }}
+                      className={`px-3 py-1.5 rounded-md font-mono-stat text-xs font-bold min-h-[34px] transition-colors ${
+                        dailyPracticeTarget === num ? 'accent-btn' : 'text-zinc-400'
+                      }`}
+                    >
+                      {num}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Stage 2 Doubles Clock */}
+            <div className="surface-inset rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">2. Doubles Clock</div>
+                  <div className="text-[11px] text-zinc-400">Counts toward Doubles Clock records &amp; stats</div>
+                </div>
+                <div className="inline-flex p-0.5 rounded-lg bg-[#0d0d10] border border-white/[0.08] shrink-0">
+                  {(
+                    [
+                      { val: false, label: 'D1–20' },
+                      { val: true, label: '+Bull' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={String(opt.val)}
+                      type="button"
+                      onClick={() => {
+                        SoundFX.tap();
+                        setDailyPracticeIncludeBull(opt.val);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md text-xs font-bold min-h-[34px] transition-colors ${
+                        dailyPracticeIncludeBull === opt.val ? 'accent-btn' : 'text-zinc-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Stage 3 Checkout Ladder */}
+            <div className="surface-inset rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">3. Checkout Ladder · 30 Darts</div>
+                  <div className="text-[11px] text-zinc-400">3d/target · ≤2d = 3 pts, 3d = 2 pts (max 30)</div>
+                </div>
+                <div className="inline-flex p-0.5 rounded-lg bg-[#0d0d10] border border-white/[0.08] shrink-0">
+                  {(
+                    [
+                      { val: 'standard' as const, label: 'Std 10' },
+                      { val: 'random' as const, label: '41–100' },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => {
+                        SoundFX.tap();
+                        setDailyPracticeCheckoutMode(opt.val);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-md text-xs font-bold min-h-[34px] transition-colors ${
+                        dailyPracticeCheckoutMode === opt.val ? 'accent-btn' : 'text-zinc-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="text-[10px] text-zinc-500 font-mono-stat pt-1 hairline-t">
+                {dailyPracticeCheckoutMode === 'standard'
+                  ? `Targets: ${DAILY_PRACTICE_STANDARD_CHECKOUTS.join(', ')}`
+                  : '10 random checkout numbers between 41 and 100 each run'}
+              </div>
+            </div>
+
+            {/* Direct Shortcut to Trends */}
+            {onOpenDailyTrends && (
+              <button
+                type="button"
+                onClick={() => {
+                  SoundFX.tap();
+                  onOpenDailyTrends(effectivePlayerId, 'daily_practice');
+                }}
+                className="w-full py-2.5 px-3 rounded-xl surface-key text-xs font-bold accent-text min-h-[42px] inline-flex items-center justify-between gap-2 active:scale-[0.98] transition-transform"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 shrink-0" />
+                  See Improvement &amp; Trends
+                </span>
+                <span className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400 font-mono-stat">
+                  {dailyPracticeStatus.totalRuns} run{dailyPracticeStatus.totalRuns === 1 ? '' : 's'}
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            )}
+          </motion.section>
+        )}
+
+        {kind === 'daily_combine' && (
+          <motion.section
+            key="cfg-daily-combine"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="surface-card rounded-2xl p-4 space-y-3.5"
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-md border bg-amber-500/15 border-amber-400/45 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+                    Benchmark Test
+                  </span>
+                  <span className="text-[11px] font-semibold text-zinc-400 font-mono-stat">
+                    {daysSinceBenchmark === null || daysSinceBenchmark >= 7
+                      ? 'Due for weekly check-in'
+                      : daysSinceBenchmark === 0
+                        ? 'Tested today'
+                        : `Last tested ${daysSinceBenchmark}d ago`}
+                  </span>
+                </div>
+                <h3 className="font-display text-2xl font-extrabold uppercase tracking-tight text-white leading-none mt-2">
+                  JDC Benchmark Test
+                </h3>
+                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                  A 57-dart progress test meant to be played about once a week to measure overall improvement across color tiers.
+                </p>
+              </div>
+              {bestDailyScore !== null && (
+                <div className="text-right shrink-0 tabular-nums">
+                  <div className="text-[10px] text-zinc-400">Best Tier</div>
+                  <div
+                    className="font-display text-xl font-black leading-tight mt-0.5"
+                    style={{ color: dailyTierInfo.current.hex }}
+                  >
+                    {dailyTierInfo.current.id}
+                  </div>
+                  <div className="font-mono-stat text-[11px] text-zinc-300">{bestDailyScore} pts</div>
+                </div>
+              )}
+            </div>
+
+            {/* 3-Block Breakdown */}
+            <div className="grid grid-cols-3 gap-1.5 text-center tabular-nums">
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Block 1 · 18d</div>
+                <div className="text-xs font-bold text-white mt-0.5">Shanghai 10–15</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">S+D+T = +100</div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Block 2 · 21d</div>
+                <div className="text-xs font-bold text-amber-300 mt-0.5">D1–D20 + Bull</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">50 / 100 pts</div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Block 3 · 18d</div>
+                <div className="text-xs font-bold accent-text mt-0.5">Shanghai 15–20</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">S+D+T = +100</div>
+              </div>
+            </div>
+
+            {/* Tier Progress Bar */}
+            <div className="surface-inset rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px] tabular-nums">
+                <span className="font-semibold text-zinc-300">
+                  {bestDailyScore !== null ? (
+                    <>
+                      Current Best:{' '}
+                      <span className="font-bold" style={{ color: dailyTierInfo.current.hex }}>
+                        {dailyTierInfo.current.id} ({bestDailyScore} pts)
+                      </span>
+                    </>
+                  ) : (
+                    'Complete your first benchmark to earn a tier'
+                  )}
+                </span>
+                <span className="text-zinc-400 font-mono-stat">
+                  {dailyTierInfo.next
+                    ? `+${dailyTierInfo.pointsNeeded} to ${dailyTierInfo.next.id}`
+                    : 'Max Tier'}
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${bestDailyScore !== null ? dailyTierInfo.progressPct : 0}%`,
+                    backgroundColor: dailyTierInfo.current.hex,
+                  }}
+                />
+              </div>
+              {dailyStatus.lastSession && (
+                <div className="flex items-center justify-between text-[11px] pt-1 hairline-t tabular-nums">
+                  <span className="text-zinc-400">
+                    Last test:{' '}
+                    <span className="font-bold text-white">
+                      {dailyStatus.lastSession.details?.totalPoints ?? 0} pts
+                    </span>
+                    {lastDailyTier ? ` (${lastDailyTier.id})` : ''}
+                  </span>
+                  {dailyStatus.deltaFromPrev !== null && (
+                    <span
+                      className={`inline-flex items-center gap-0.5 font-mono-stat font-bold ${
+                        dailyStatus.deltaFromPrev > 0
+                          ? 'text-emerald-400'
+                          : dailyStatus.deltaFromPrev < 0
+                            ? 'text-rose-400'
+                            : 'text-zinc-400'
+                      }`}
+                    >
+                      {dailyStatus.deltaFromPrev > 0 ? (
+                        <TrendingUp className="w-3 h-3" />
+                      ) : dailyStatus.deltaFromPrev < 0 ? (
+                        <TrendingDown className="w-3 h-3" />
+                      ) : null}
+                      {dailyStatus.deltaFromPrev > 0 ? '+' : ''}
+                      {dailyStatus.deltaFromPrev} vs prev
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Direct Shortcut to Benchmark Trends */}
+            {onOpenDailyTrends && (
+              <button
+                type="button"
+                onClick={() => {
+                  SoundFX.tap();
+                  onOpenDailyTrends(effectivePlayerId, 'daily_combine');
+                }}
+                className="w-full py-2.5 px-3 rounded-xl surface-key text-xs font-bold accent-text min-h-[42px] inline-flex items-center justify-between gap-2 active:scale-[0.98] transition-transform"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <TrendingUp className="w-4 h-4 shrink-0" />
+                  See Benchmark Trends
+                </span>
+                <span className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400 font-mono-stat">
+                  {dailyStatus.totalRuns} test{dailyStatus.totalRuns === 1 ? '' : 's'}
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            )}
+          </motion.section>
+        )}
+
         {kind === 'checkout' && (
           <motion.section
             key="cfg-checkout"
@@ -700,15 +1058,19 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
       >
         <Play className="w-5 h-5 fill-current" />
         Start{' '}
-        {kind === 'checkout'
-          ? checkoutRange === '121'
-            ? '121 Ladder'
-            : checkoutRange === 'catch40'
-              ? 'Catch 40'
-              : 'Checkout Practice'
-          : kind === 'doubles_clock'
-            ? 'Doubles Clock'
-            : 'Scoring Drill'}
+        {kind === 'daily_practice'
+          ? 'Daily Practice'
+          : kind === 'daily_combine'
+            ? 'Benchmark Test'
+            : kind === 'checkout'
+              ? checkoutRange === '121'
+                ? '121 Ladder'
+                : checkoutRange === 'catch40'
+                  ? 'Catch 40'
+                  : 'Checkout Practice'
+              : kind === 'doubles_clock'
+                ? 'Doubles Clock'
+                : 'Scoring Drill'}
       </motion.button>
 
       {/* Recent Practice Sessions */}

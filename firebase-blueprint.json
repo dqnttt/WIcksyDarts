@@ -127,6 +127,14 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_-]+$"
         },
+        "deletedAt": {
+          "type": "number"
+        },
+        "deletedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -215,6 +223,25 @@
         "hasHandicap": {
           "type": "boolean"
         },
+        "editedAt": {
+          "type": "number"
+        },
+        "editCount": {
+          "type": "number"
+        },
+        "editedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "deletedAt": {
+          "type": "number"
+        },
+        "deletedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
         "recordedByUid": {
           "type": "string",
           "minLength": 1,
@@ -284,7 +311,7 @@
         },
         "kind": {
           "type": "string",
-          "enum": ["checkout", "doubles_clock", "scoring"]
+          "enum": ["daily_practice", "daily_combine", "checkout", "doubles_clock", "scoring"]
         },
         "title": {
           "type": "string",

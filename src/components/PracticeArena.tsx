@@ -12,10 +12,22 @@ import { recordDartToHitMap } from '../engine';
 import {
   type ActivePracticeConfig,
   type CheckoutPracticeSnapshot,
+  createEmptyDailyCombineSnapshot,
+  createEmptyDailyPracticeSnapshot,
+  DAILY_COMBINE_TARGETS,
+  DAILY_COMBINE_TOTAL_DARTS,
+  DAILY_PRACTICE_CHECKOUT_MAX_SCORE,
+  DAILY_PRACTICE_POWER_DARTS,
+  type DailyCombineSnapshot,
+  type DailyCombineTierId,
+  type DailyPracticeSnapshot,
   type DoublesClockSnapshot,
   getAdjacentBoardNumbers,
   getCatch40Points,
+  getDailyCombineTier,
+  getDailyPracticeCheckoutPoints,
   getDoublesClockPool,
+  getNextDailyCombineTier,
   getPracticeConfigLabel,
   matchScoringDrillPresetByTitle,
   pickRandomCheckoutTarget,
@@ -45,13 +57,25 @@ interface PracticeArenaProps {
       bestCatch40Score?: number;
       bestDoublesClockDarts?: number | null;
       bestDoublesClockBullDarts?: number | null;
+      bestDailyCombineScore?: number | null;
+      bestDailyCombineTier?: DailyCombineTierId | null;
+      bestDailyPracticeScoring3DA?: number | null;
+      bestDailyPracticeCheckoutScore?: number | null;
       scoringDrillId?: ActivePracticeConfig['scoringDrill'];
       scoring3DA?: number;
       scoringAccuracy?: number;
-    }
+    },
+    extraSessions?: Array<{
+      record: PracticeSessionRecord;
+      bestPatch: {
+        bestDoublesClockDarts?: number | null;
+        bestDoublesClockBullDarts?: number | null;
+      };
+    }>
   ) => void;
   onStateChange?: (draft: SavedPracticeEntry | null) => void;
   onUndoLastComplete?: (sessionId: string) => void;
+  onOpenDailyTrends?: (playerId: string, mode?: ActivePracticeConfig['kind']) => void;
   onExit: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
@@ -71,6 +95,7 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
   onCompleteSession,
   onStateChange,
   onUndoLastComplete,
+  onOpenDailyTrends,
   onExit,
   onNotify,
 }) => {
@@ -654,6 +679,521 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
   const [scUndo, setScUndo] = useState<ScoringDrillSnapshot[]>([]);
   const [openQuickTarget, setOpenQuickTarget] = useState<20 | 19 | 18 | 25>(20);
 
+  // =========================================================================
+  // 4. DAILY 57 COMBINE (JDC STANDARD) STATE
+  // =========================================================================
+  const [dc57State, setDc57State] = useState<DailyCombineSnapshot>(() => {
+    if (initialSave?.dailyCombineState && config.kind === 'daily_combine') {
+      return initialSave.dailyCombineState;
+    }
+    return createEmptyDailyCombineSnapshot();
+  });
+  const [dc57Undo, setDc57Undo] = useState<DailyCombineSnapshot[]>([]);
+
+  const finalizeDailyCombine = (snap: DailyCombineSnapshot) => {
+    if (sessionSaved) return;
+    const tier = getDailyCombineTier(snap.totalScore);
+    const sessionId = `prac_${Date.now()}`;
+    lastSavedSessionIdRef.current = sessionId;
+    setSessionSaved(true);
+    onCompleteSession(
+      {
+        id: sessionId,
+        timestamp: Date.now(),
+        date: new Date().toLocaleDateString(),
+        playerId: player.id,
+        playerName: player.name,
+        playerColor: player.color,
+        kind: 'daily_combine',
+        title: 'JDC Benchmark Test',
+        primaryMetric: `${snap.totalScore} pts`,
+        secondaryMetric: `${tier.id} tier · S1 ${snap.shanghai1Score} · Dbl ${snap.doublesHit}/21 · S2 ${snap.shanghai2Score}`,
+        summary: `${tier.id} Tier (${snap.totalScore} pts · ${snap.doublesHit}/21 dbl${snap.shanghaisHit > 0 ? ` · ${snap.shanghaisHit} Shanghai` : ''})`,
+        hitMap: snap.hitMap,
+        details: {
+          dartsThrown: DAILY_COMBINE_TOTAL_DARTS,
+          totalPoints: snap.totalScore,
+          combineTier: tier.id,
+          shanghai1Score: snap.shanghai1Score,
+          doublesScore: snap.doublesScore,
+          shanghai2Score: snap.shanghai2Score,
+          doublesHit: snap.doublesHit,
+          bullHit: snap.bullHit,
+          shanghaisHit: snap.shanghaisHit,
+          perTarget: snap.perTarget,
+          turnScores: snap.turnScores,
+        },
+      },
+      {
+        bestDailyCombineScore: snap.totalScore,
+        bestDailyCombineTier: tier.id,
+      }
+    );
+  };
+
+  const handleDailyCombineDart = (dartMult: 0 | 1 | 2 | 3) => {
+    if (dc57State.finished) return;
+    const spec = DAILY_COMBINE_TARGETS[dc57State.dartsThrown];
+    if (!spec) return;
+    setDc57Undo((prev) => [...prev.slice(-56), dc57State]);
+
+    const nextDartsThrown = dc57State.dartsThrown + 1;
+    let nextHitMap = dc57State.hitMap;
+    let shanghai1Score = dc57State.shanghai1Score;
+    let doublesScore = dc57State.doublesScore;
+    let shanghai2Score = dc57State.shanghai2Score;
+    let doublesHit = dc57State.doublesHit;
+    let bullHit = dc57State.bullHit;
+    let shanghaisHit = dc57State.shanghaisHit;
+    let visitMults = [...dc57State.visitMults];
+    let perTarget = dc57State.perTarget;
+    let turnScores = dc57State.turnScores;
+    let lastShanghaiBonusAt = dc57State.lastShanghaiBonusAt;
+
+    if (spec.stage === 2) {
+      const isBull = spec.targetNumber === 25;
+      const hit = dartMult > 0;
+      const pts = hit ? (isBull ? 100 : 50) : 0;
+      doublesScore += pts;
+      if (hit) {
+        doublesHit += 1;
+        if (isBull) bullHit = 1;
+        SoundFX.dartThud(isBull ? 'innerBull' : 'double');
+        nextHitMap = recordDartToHitMap(nextHitMap, spec.targetNumber, 2) ?? nextHitMap;
+        if (isBull) {
+          onTriggerBurst('BULLSEYE! +100', 'Stage 2 complete!', 'gold');
+        }
+      } else {
+        SoundFX.dartThud('miss');
+        nextHitMap = recordDartToHitMap(nextHitMap, 0, 1) ?? nextHitMap;
+      }
+      perTarget = dc57State.perTarget.map((row, idx) =>
+        idx === spec.doubleIdx ? { ...row, hits: hit ? 1 : 0, darts: 1 } : row
+      );
+      visitMults = [];
+    } else {
+      const pts = dartMult === 0 ? 0 : spec.targetNumber * dartMult;
+      if (spec.stage === 1) shanghai1Score += pts;
+      else shanghai2Score += pts;
+
+      if (dartMult === 0) {
+        SoundFX.dartThud('miss');
+        nextHitMap = recordDartToHitMap(nextHitMap, 0, 1) ?? nextHitMap;
+      } else {
+        SoundFX.dartThud(dartMult === 3 ? 'triple' : dartMult === 2 ? 'double' : 'single');
+        nextHitMap = recordDartToHitMap(nextHitMap, spec.targetNumber, dartMult) ?? nextHitMap;
+      }
+
+      visitMults.push(dartMult);
+      if (spec.visitDart === 3) {
+        const hasS = visitMults.includes(1);
+        const hasD = visitMults.includes(2);
+        const hasT = visitMults.includes(3);
+        const isShanghai = hasS && hasD && hasT;
+        const baseRoundPts = visitMults.reduce<number>(
+          (sum, m) => sum + (m === 0 ? 0 : spec.targetNumber * m),
+          0
+        );
+        const roundPts = baseRoundPts + (isShanghai ? 100 : 0);
+        if (isShanghai) {
+          if (spec.stage === 1) shanghai1Score += 100;
+          else shanghai2Score += 100;
+          shanghaisHit += 1;
+          lastShanghaiBonusAt = spec.dartIndex;
+          SoundFX.crowdCheer('max');
+          VoiceCaller.announceCallout('Shanghai!', 'high', 'shanghai');
+          onTriggerBurst(`SHANGHAI ${spec.targetNumber}!`, '+100 Bonus Points!', 'gold');
+        } else if (roundPts >= 100) {
+          SoundFX.crowdCheer('small');
+        }
+        turnScores = [...dc57State.turnScores, roundPts];
+        visitMults = [];
+      }
+    }
+
+    const totalScore = shanghai1Score + doublesScore + shanghai2Score;
+    const finished = nextDartsThrown >= DAILY_COMBINE_TOTAL_DARTS;
+
+    const nextSnap: DailyCombineSnapshot = {
+      dartsThrown: nextDartsThrown,
+      shanghai1Score,
+      doublesScore,
+      shanghai2Score,
+      totalScore,
+      doublesHit,
+      bullHit,
+      shanghaisHit,
+      visitMults,
+      perTarget,
+      turnScores,
+      lastShanghaiBonusAt,
+      hitMap: nextHitMap,
+      finished,
+    };
+
+    if (!finished && nextDartsThrown === 18) {
+      onNotify('Stage 1 done! Now Doubles D1–D20 + Bull');
+    } else if (!finished && nextDartsThrown === 39) {
+      onNotify('Stage 2 done! Final block: Shanghai 15–20');
+    }
+
+    setDc57State(nextSnap);
+    if (finished) {
+      const tier = getDailyCombineTier(totalScore);
+      SoundFX.win();
+      VoiceCaller.announceCallout('Game shot!', 'high', 'leg_won');
+      onTriggerBurst(`${totalScore} PTS · ${tier.id.toUpperCase()}!`, 'JDC Benchmark Test Complete', 'gold');
+      finalizeDailyCombine(nextSnap);
+    }
+  };
+
+  // =========================================================================
+  // 5. DAILY PRACTICE MODE (3-STAGE ROUTINE)
+  // =========================================================================
+  const dpTargetInit: 20 | 19 = config.dailyPracticeTarget === 19 ? 19 : 20;
+  const dpIncludeBullInit = Boolean(config.dailyPracticeIncludeBull);
+  const dpCheckoutModeInit: 'standard' | 'random' =
+    config.dailyPracticeCheckoutMode === 'random' ? 'random' : 'standard';
+
+  const [dpState, setDpState] = useState<DailyPracticeSnapshot>(() => {
+    if (initialSave?.dailyPracticeState && config.kind === 'daily_practice') {
+      return initialSave.dailyPracticeState;
+    }
+    return createEmptyDailyPracticeSnapshot(dpTargetInit, dpIncludeBullInit, dpCheckoutModeInit);
+  });
+  const [dpUndo, setDpUndo] = useState<DailyPracticeSnapshot[]>([]);
+  const dpDcPool = useMemo(
+    () => getDoublesClockPool(dpState.s2IncludeBull),
+    [dpState.s2IncludeBull]
+  );
+
+  const finalizeDailyPractice = (snap: DailyPracticeSnapshot) => {
+    if (sessionSaved) return;
+    const sessionId = `prac_${Date.now()}`;
+    const dcSessionId = `${sessionId}_dc`;
+    const nowTs = Date.now();
+    const dateLabel = new Date().toLocaleDateString();
+
+    const s1Avg3 = Number(((snap.s1Points / DAILY_PRACTICE_POWER_DARTS) * 3).toFixed(1));
+    const s1TreblePct = Math.round((snap.s1Trebles / DAILY_PRACTICE_POWER_DARTS) * 100);
+    const s2TotalDarts = snap.s2State.totalDarts;
+    const s2Count = Math.max(1, snap.s2State.perTarget.length);
+    const s2AvgPer = (s2TotalDarts / s2Count).toFixed(1);
+    const s2FirstHits = snap.s2State.perTarget.filter((r) => r.hits > 0 && r.darts === 1).length;
+    let s2Worst: { token: string; darts: number } | null = null;
+    for (const row of snap.s2State.perTarget) {
+      if (!s2Worst || row.darts > s2Worst.darts) {
+        s2Worst = { token: row.token, darts: row.darts };
+      }
+    }
+    const totalDarts = snap.s1DartsThrown + s2TotalDarts + snap.s3TotalDarts;
+
+    lastSavedSessionIdRef.current = sessionId;
+    setSessionSaved(true);
+
+    // Record Stage 2 as a real Doubles Clock session so it counts toward Doubles Clock stats & records
+    const doublesClockRecord: PracticeSessionRecord = {
+      id: dcSessionId,
+      timestamp: nowTs + 1,
+      date: dateLabel,
+      playerId: player.id,
+      playerName: player.name,
+      playerColor: player.color,
+      kind: 'doubles_clock',
+      title: snap.s2IncludeBull
+        ? 'Doubles Clock (D1–D20 + Bull)'
+        : 'Doubles Clock (D1–D20)',
+      primaryMetric: `${s2TotalDarts} darts`,
+      secondaryMetric: `${s2AvgPer} avg/dbl · ${s2FirstHits} first-dart · Daily`,
+      summary: `Cleared in ${s2TotalDarts} darts (Daily Practice)`,
+      hitMap: snap.s2State.hitMap,
+      details: {
+        dartsThrown: s2TotalDarts,
+        perTarget: snap.s2State.perTarget,
+        inputStyle: 'quick',
+        includeBull: snap.s2IncludeBull,
+        firstDartHits: s2FirstHits,
+        avgDartsPerDouble: s2AvgPer,
+        worstDouble: s2Worst,
+      },
+    };
+
+    onCompleteSession(
+      {
+        id: sessionId,
+        timestamp: nowTs,
+        date: dateLabel,
+        playerId: player.id,
+        playerName: player.name,
+        playerColor: player.color,
+        kind: 'daily_practice',
+        title: `Daily Practice (Power ${snap.s1Target})`,
+        primaryMetric: `${s1Avg3.toFixed(1)} · ${s2TotalDarts}d · ${snap.s3Score}/30`,
+        secondaryMetric: `S1 ${snap.s1Points} pts (${s1TreblePct}% T) · Dbl ${s2TotalDarts}d · CO ${snap.s3Cleared}/10`,
+        summary: `Power ${snap.s1Target}: ${s1Avg3.toFixed(1)} 3DA · Doubles: ${s2TotalDarts}d · Checkouts: ${snap.s3Score}/30`,
+        hitMap: snap.hitMap,
+        details: {
+          dartsThrown: totalDarts,
+          totalPoints: snap.s1Points,
+          stage1Target: snap.s1Target,
+          stage1Points: snap.s1Points,
+          stage1Avg3: s1Avg3,
+          stage1Trebles: snap.s1Trebles,
+          stage1TreblePct: s1TreblePct,
+          stage2Darts: s2TotalDarts,
+          stage2FirstHits: s2FirstHits,
+          includeBull: snap.s2IncludeBull,
+          stage3Mode: snap.s3Mode,
+          stage3Score: snap.s3Score,
+          stage3Cleared: snap.s3Cleared,
+          perTarget: snap.s2State.perTarget,
+          completedTargets: snap.s3CompletedTargets,
+          turnScores: snap.s1TurnScores,
+        },
+      },
+      {
+        bestDailyPracticeScoring3DA: s1Avg3,
+        bestDailyPracticeCheckoutScore: snap.s3Score,
+      },
+      [
+        {
+          record: doublesClockRecord,
+          bestPatch: snap.s2IncludeBull
+            ? { bestDoublesClockBullDarts: s2TotalDarts }
+            : { bestDoublesClockDarts: s2TotalDarts },
+        },
+      ]
+    );
+  };
+
+  const handleDpStage1Dart = (dartMult: 0 | 1 | 2 | 3) => {
+    if (dpState.finished || dpState.stage !== 1) return;
+    setDpUndo((prev) => [...prev.slice(-49), dpState]);
+    const pts = dartMult === 0 ? 0 : dpState.s1Target * dartMult;
+    SoundFX.dartThud(
+      dartMult === 0 ? 'miss' : dartMult === 3 ? 'triple' : dartMult === 2 ? 'double' : 'single'
+    );
+    const nextHitMap =
+      dartMult === 0
+        ? recordDartToHitMap(dpState.hitMap, 0, 1) ?? dpState.hitMap
+        : recordDartToHitMap(dpState.hitMap, dpState.s1Target, dartMult) ?? dpState.hitMap;
+
+    const nextDarts = dpState.s1DartsThrown + 1;
+    const nextVisit = [...dpState.s1VisitDarts, { mult: dartMult, points: pts }];
+    const visitDone = nextVisit.length === 3 || nextDarts >= DAILY_PRACTICE_POWER_DARTS;
+    let nextTurns = dpState.s1TurnScores;
+    if (visitDone) {
+      const turnPts = nextVisit.reduce((s, d) => s + d.points, 0);
+      nextTurns = [...dpState.s1TurnScores, turnPts];
+      if (turnPts === dpState.s1Target * 9) {
+        SoundFX.crowdCheer('max');
+        onTriggerBurst(`${turnPts}!`, 'Three Trebles!', 'gold');
+      } else if (turnPts >= 100) {
+        SoundFX.crowdCheer('small');
+      }
+      VoiceCaller.announceScore(turnPts);
+    }
+
+    const stage1Done = nextDarts >= DAILY_PRACTICE_POWER_DARTS;
+    if (stage1Done) {
+      onTriggerBurst('STAGE 1 COMPLETE!', 'Now: Doubles Clock', 'accent');
+      onNotify('Stage 2: Doubles Clock (counts toward your records!)');
+    }
+
+    setDpState({
+      ...dpState,
+      stage: stage1Done ? 2 : 1,
+      s1DartsThrown: nextDarts,
+      s1Points: dpState.s1Points + pts,
+      s1Trebles: dpState.s1Trebles + (dartMult === 3 ? 1 : 0),
+      s1Doubles: dpState.s1Doubles + (dartMult === 2 ? 1 : 0),
+      s1Singles: dpState.s1Singles + (dartMult === 1 ? 1 : 0),
+      s1Misses: dpState.s1Misses + (dartMult === 0 ? 1 : 0),
+      s1VisitDarts: visitDone ? [] : nextVisit,
+      s1TurnScores: nextTurns,
+      hitMap: nextHitMap,
+    });
+  };
+
+  const handleDpStage2Miss = (missCount: 1 | 3) => {
+    if (dpState.finished || dpState.stage !== 2) return;
+    setDpUndo((prev) => [...prev.slice(-49), dpState]);
+    SoundFX.dartThud('miss');
+    let nextDcHitMap = dpState.s2State.hitMap;
+    let nextSharedHitMap = dpState.hitMap;
+    for (let i = 0; i < missCount; i++) {
+      nextDcHitMap = recordDartToHitMap(nextDcHitMap, 0, 1) ?? nextDcHitMap;
+      nextSharedHitMap = recordDartToHitMap(nextSharedHitMap, 0, 1) ?? nextSharedHitMap;
+    }
+    const perTarget = dpState.s2State.perTarget.map((row, idx) =>
+      idx === dpState.s2State.targetIdx ? { ...row, darts: row.darts + missCount } : row
+    );
+    setDpState({
+      ...dpState,
+      s2State: {
+        ...dpState.s2State,
+        triesOnTarget: dpState.s2State.triesOnTarget + missCount,
+        totalDarts: dpState.s2State.totalDarts + missCount,
+        perTarget,
+        hitMap: nextDcHitMap,
+      },
+      hitMap: nextSharedHitMap,
+    });
+  };
+
+  const handleDpStage2Hit = () => {
+    if (dpState.finished || dpState.stage !== 2) return;
+    const currentOpt = dpDcPool[dpState.s2State.targetIdx];
+    if (!currentOpt) return;
+    setDpUndo((prev) => [...prev.slice(-49), dpState]);
+
+    const triesThisTarget = dpState.s2State.triesOnTarget + 1;
+    const nextTotal = dpState.s2State.totalDarts + 1;
+    const nextDcHitMap =
+      recordDartToHitMap(dpState.s2State.hitMap, currentOpt.base, 2) ?? dpState.s2State.hitMap;
+    const nextSharedHitMap =
+      recordDartToHitMap(dpState.hitMap, currentOpt.base, 2) ?? dpState.hitMap;
+    const perTarget = dpState.s2State.perTarget.map((row, idx) =>
+      idx === dpState.s2State.targetIdx ? { ...row, hits: 1, darts: row.darts + 1 } : row
+    );
+    const nextIdx = dpState.s2State.targetIdx + 1;
+    const stage2Done = nextIdx >= dpDcPool.length;
+
+    if (stage2Done) {
+      SoundFX.crowdCheer('big');
+      onTriggerBurst(`${nextTotal} DARTS!`, 'Final Stage: Checkout Ladder', 'gold');
+      onNotify('Stage 3: 10 Checkout Targets (3 darts each)');
+    } else {
+      SoundFX.dartThud(currentOpt.token === 'BULL' ? 'innerBull' : 'double');
+      if (triesThisTarget === 1) {
+        onTriggerBurst(`${currentOpt.label} 1ST DART!`, `On to ${dpDcPool[nextIdx].label}`, 'accent');
+      }
+    }
+
+    setDpState({
+      ...dpState,
+      stage: stage2Done ? 3 : 2,
+      s2State: {
+        targetIdx: stage2Done ? dpState.s2State.targetIdx : nextIdx,
+        triesOnTarget: 0,
+        totalDarts: nextTotal,
+        perTarget,
+        hitMap: nextDcHitMap,
+        finished: stage2Done,
+      },
+      hitMap: nextSharedHitMap,
+    });
+  };
+
+  const handleDpStage3Dart = (base: number, forcedMult?: 1 | 2 | 3) => {
+    if (dpState.finished || dpState.stage !== 3) return;
+    const rawM = forcedMult ?? (base === 0 ? 1 : mult);
+    const m: 1 | 2 | 3 = base === 25 && rawM === 3 ? 2 : rawM;
+    const pts = base * m;
+    const isDoubleFinish = m === 2;
+    const label = formatDartCode(base, m);
+
+    SoundFX.dartThud(
+      base === 0
+        ? 'miss'
+        : base === 25
+          ? m === 2
+            ? 'innerBull'
+            : 'outerBull'
+          : m === 3
+            ? 'triple'
+            : m === 2
+              ? 'double'
+              : 'single'
+    );
+    setMult(1);
+    setDpUndo((prev) => [...prev.slice(-49), dpState]);
+
+    const nextHitMap = recordDartToHitMap(dpState.hitMap, base, m) ?? dpState.hitMap;
+    const currentTarget = dpState.s3Targets[dpState.s3TargetIdx] ?? 40;
+    const nextRem = dpState.s3Remaining - pts;
+    const nextDarts = dpState.s3DartsInAttempt + 1;
+    const nextVisit = [...dpState.s3VisitDarts, { label, score: pts }];
+    const nextTotalDarts = dpState.s3TotalDarts + 1;
+
+    const advanceTarget = (hit: boolean, earnedPts: number) => {
+      const log: PracticeCheckoutAttemptLog = {
+        target: currentTarget,
+        hit,
+        darts: nextDarts,
+        labels: nextVisit.map((d) => d.label),
+        points: earnedPts,
+      };
+      const nextCompleted = [...dpState.s3CompletedTargets, log];
+      const nextScore = dpState.s3Score + earnedPts;
+      const nextCleared = dpState.s3Cleared + (hit ? 1 : 0);
+      const nextIdx = dpState.s3TargetIdx + 1;
+      const finished = nextIdx >= dpState.s3Targets.length;
+      const nextTargetVal = finished ? currentTarget : dpState.s3Targets[nextIdx];
+
+      const nextSnap: DailyPracticeSnapshot = {
+        ...dpState,
+        s3TargetIdx: finished ? dpState.s3TargetIdx : nextIdx,
+        s3Remaining: finished ? 0 : nextTargetVal,
+        s3DartsInAttempt: 0,
+        s3VisitDarts: [],
+        s3Score: nextScore,
+        s3Cleared: nextCleared,
+        s3TotalDarts: nextTotalDarts,
+        s3CompletedTargets: nextCompleted,
+        hitMap: nextHitMap,
+        finished,
+      };
+
+      setDpState(nextSnap);
+      if (finished) {
+        SoundFX.win();
+        VoiceCaller.announceCallout('Game shot, and the match!', 'high', 'match_won');
+        onTriggerBurst('DAILY PRACTICE DONE!', `CO ${nextScore}/30 · Dbl ${dpState.s2State.totalDarts}d`, 'gold');
+        finalizeDailyPractice(nextSnap);
+      }
+    };
+
+    // Checked out!
+    if (nextRem === 0 && isDoubleFinish) {
+      const earnedPts = getDailyPracticeCheckoutPoints(nextDarts, true);
+      SoundFX.crowdCheer(earnedPts === 3 ? 'max' : 'big');
+      VoiceCaller.announceCallout('Game shot!', 'high', 'leg_won');
+      onTriggerBurst(
+        `${currentTarget} OUT · +${earnedPts} PTS`,
+        `${nextDarts} dart${nextDarts === 1 ? '' : 's'}`,
+        earnedPts === 3 ? 'gold' : 'accent'
+      );
+      advanceTarget(true, earnedPts);
+      return;
+    }
+
+    // Bust!
+    if (nextRem < 0 || nextRem === 1 || (nextRem === 0 && !isDoubleFinish)) {
+      setShakeKey((k) => k + 1);
+      VoiceCaller.announceCallout('Bust!', 'normal', 'bust');
+      onNotify(`Bust on ${currentTarget} (0 pts)`, true);
+      advanceTarget(false, 0);
+      return;
+    }
+
+    // All 3 darts used without finishing
+    if (nextDarts >= 3) {
+      onNotify(`Missed ${currentTarget} (0 pts)`);
+      advanceTarget(false, 0);
+      return;
+    }
+
+    setDpState({
+      ...dpState,
+      s3Remaining: nextRem,
+      s3DartsInAttempt: nextDarts,
+      s3VisitDarts: nextVisit,
+      s3TotalDarts: nextTotalDarts,
+      hitMap: nextHitMap,
+    });
+  };
+
   useEffect(() => {
     if (!onStateChange) return;
     const savedAt = new Date().toLocaleDateString(undefined, {
@@ -705,6 +1245,42 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
       return;
     }
 
+    if (config.kind === 'daily_practice') {
+      const hasStarted =
+        dpState.s1DartsThrown > 0 ||
+        dpState.s2State.totalDarts > 0 ||
+        dpState.s3TotalDarts > 0;
+      if (dpState.finished || !hasStarted) {
+        onStateChange(null);
+        return;
+      }
+      onStateChange({
+        ...baseMeta,
+        progressLabel:
+          dpState.stage === 1
+            ? `Stage 1/3 · Power ${dpState.s1Target} (${dpState.s1DartsThrown}/30)`
+            : dpState.stage === 2
+              ? `Stage 2/3 · Doubles Clock (${dpState.s2State.targetIdx + 1}/${dpDcPool.length})`
+              : `Stage 3/3 · Checkout ${dpState.s3TargetIdx + 1}/10`,
+        dailyPracticeState: dpState,
+      });
+      return;
+    }
+
+    if (config.kind === 'daily_combine') {
+      if (dc57State.finished || dc57State.dartsThrown === 0) {
+        onStateChange(null);
+        return;
+      }
+      const curSpec = DAILY_COMBINE_TARGETS[dc57State.dartsThrown];
+      onStateChange({
+        ...baseMeta,
+        progressLabel: `${dc57State.dartsThrown}/${DAILY_COMBINE_TOTAL_DARTS} darts · ${curSpec ? curSpec.token : 'Done'} · ${dc57State.totalScore} pts`,
+        dailyCombineState: dc57State,
+      });
+      return;
+    }
+
     if (scState.finished || scState.dartsThrown === 0) {
       onStateChange(null);
       return;
@@ -725,6 +1301,9 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
     coState,
     dcState,
     dcPool,
+    dc57State,
+    dpState,
+    dpDcPool,
     scState,
     drillPreset.totalDarts,
     onStateChange,
@@ -1451,6 +2030,1061 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
             </motion.button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER: DAILY PRACTICE MODE (3-STAGE ROUTINE)
+  // =========================================================================
+  if (config.kind === 'daily_practice') {
+    const s1Avg3 =
+      dpState.s1DartsThrown > 0
+        ? ((dpState.s1Points / dpState.s1DartsThrown) * 3).toFixed(1)
+        : '0.0';
+    const s1TreblePct =
+      dpState.s1DartsThrown > 0
+        ? Math.round((dpState.s1Trebles / dpState.s1DartsThrown) * 100)
+        : 0;
+    const s2FirstHits = dpState.s2State.perTarget.filter(
+      (r) => r.hits > 0 && r.darts === 1
+    ).length;
+
+    if (dpState.finished) {
+      const s2AvgPer = (
+        dpState.s2State.totalDarts / Math.max(1, dpState.s2State.perTarget.length)
+      ).toFixed(1);
+
+      return (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-4 pb-4"
+        >
+          <div className="surface-card-active rounded-2xl p-5 text-center space-y-2">
+            <Trophy className="w-10 h-10 text-amber-400 mx-auto" />
+            <h2 className="font-display text-4xl font-black uppercase tracking-tight text-white leading-none">
+              Daily Practice Done
+            </h2>
+            <div className="text-xs font-semibold text-zinc-300">
+              All 3 stages completed · Stage 2 counted toward Doubles Clock records
+            </div>
+          </div>
+
+          {/* 3-Stage Summary Cards */}
+          <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+            <div className="surface-card rounded-2xl p-3 space-y-0.5">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">
+                Power {dpState.s1Target}
+              </div>
+              <div className="font-display text-2xl font-black accent-text leading-none">
+                {s1Avg3}
+              </div>
+              <div className="text-[10px] text-zinc-400 font-mono-stat">
+                {dpState.s1Points} pts · {s1TreblePct}% T
+              </div>
+            </div>
+            <div className="surface-card rounded-2xl p-3 space-y-0.5">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">
+                Doubles
+              </div>
+              <div className="font-display text-2xl font-black text-sky-300 leading-none">
+                {dpState.s2State.totalDarts}d
+              </div>
+              <div className="text-[10px] text-zinc-400 font-mono-stat">
+                {s2AvgPer}/d · {s2FirstHits} 1st
+              </div>
+            </div>
+            <div className="surface-card rounded-2xl p-3 space-y-0.5">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">
+                Checkouts
+              </div>
+              <div className="font-display text-2xl font-black text-amber-300 leading-none">
+                {dpState.s3Score}/30
+              </div>
+              <div className="text-[10px] text-zinc-400 font-mono-stat">
+                {dpState.s3Cleared}/10 outs
+              </div>
+            </div>
+          </div>
+
+          {/* Stage 3 Checkout Log */}
+          <div className="surface-card rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-zinc-400">
+              <span className="font-bold">Stage 3 · Checkout Ladder</span>
+              <span className="font-mono-stat">
+                {dpState.s3Mode === 'standard' ? 'Standard 10' : 'Random 41–100'}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {dpState.s3CompletedTargets.map((row, idx) => (
+                <div
+                  key={`${row.target}_${idx}`}
+                  className={`rounded-xl border p-2 text-center tabular-nums ${
+                    row.points === 3
+                      ? 'bg-amber-950/50 border-amber-400/60'
+                      : row.points === 2
+                        ? 'accent-soft border-current/40'
+                        : 'surface-inset text-zinc-500 opacity-75'
+                  }`}
+                >
+                  <div className="text-[11px] font-bold text-white">{row.target}</div>
+                  <div
+                    className={`font-mono-stat text-xs font-black mt-0.5 ${
+                      row.points === 3
+                        ? 'text-amber-300'
+                        : row.points === 2
+                          ? 'accent-text'
+                          : 'text-rose-400'
+                    }`}
+                  >
+                    {row.points ? `+${row.points}` : '0'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {dpState.hitMap && dpState.hitMap.totalDarts > 0 && (
+            <DartboardHeatmap
+              hitMap={dpState.hitMap}
+              title={`${player.name} · Daily Practice Heatmap`}
+              compact
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            {onOpenDailyTrends && (
+              <button
+                type="button"
+                onClick={() => onOpenDailyTrends(player.id, 'daily_practice')}
+                className="py-3.5 px-2 rounded-xl accent-btn font-bold text-sm min-h-[48px] col-span-2"
+              >
+                View Daily Trends &amp; Improvement
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={dpUndo.length === 0}
+              onClick={() => {
+                const prev = dpUndo[dpUndo.length - 1];
+                if (!prev) return;
+                SoundFX.tap();
+                VoiceCaller.clear();
+                setDpUndo((u) => u.slice(0, -1));
+                setDpState({ ...prev, finished: false });
+                setSessionSaved(false);
+                if (lastSavedSessionIdRef.current) {
+                  onUndoLastComplete?.(lastSavedSessionIdRef.current);
+                  lastSavedSessionIdRef.current = null;
+                }
+              }}
+              className="py-3.5 px-2 rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-sm min-h-[48px] disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              Go Back
+            </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="py-3.5 px-2 rounded-xl surface-key text-white font-bold text-sm min-h-[48px]"
+            >
+              Practice Hub
+            </button>
+          </div>
+        </motion.div>
+      );
+    }
+
+    const stageStepBar = (
+      <div className="grid grid-cols-3 gap-1.5">
+        {(
+          [
+            { id: 1 as const, label: `1. Power ${dpState.s1Target}` },
+            { id: 2 as const, label: '2. Doubles' },
+            { id: 3 as const, label: '3. Checkouts' },
+          ]
+        ).map((st) => {
+          const active = dpState.stage === st.id;
+          const done = dpState.stage > st.id;
+          return (
+            <div
+              key={st.id}
+              className={`rounded-lg py-1.5 px-1 text-center text-[10px] font-bold border transition-colors ${
+                active
+                  ? 'accent-soft accent-text border-current/40'
+                  : done
+                    ? 'bg-emerald-950/40 border-emerald-500/35 text-emerald-300'
+                    : 'surface-inset text-zinc-500'
+              }`}
+            >
+              {st.label}
+            </div>
+          );
+        })}
+      </div>
+    );
+
+    // STAGE 1: POWER SCORING
+    if (dpState.stage === 1) {
+      const visitNum = Math.floor(dpState.s1DartsThrown / 3) + 1;
+      const pct = Math.round((dpState.s1DartsThrown / DAILY_PRACTICE_POWER_DARTS) * 100);
+      return (
+        <div className="flex-1 flex flex-col gap-2 pb-1">
+          <div className="surface-card-active rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+            {stageStepBar}
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold accent-text uppercase tracking-wide">
+                Stage 1/3 · Power Scoring
+              </span>
+              <span className="font-mono-stat text-zinc-400">
+                Visit {Math.min(10, visitNum)}/10 · {dpState.s1DartsThrown}/{DAILY_PRACTICE_POWER_DARTS}d
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div className="h-full rounded-full accent-bg transition-all" style={{ width: `${pct}%` }} />
+            </div>
+            <div className="flex items-start justify-between gap-2.5">
+              <div>
+                <div className="text-[11px] font-semibold text-zinc-400">
+                  Only {dpState.s1Target}s score · Other numbers = 0
+                </div>
+                <div className="font-display text-5xl sm:text-6xl font-black text-white leading-none tabular-nums mt-0.5">
+                  Target {dpState.s1Target}
+                </div>
+              </div>
+              <div className="text-right tabular-nums">
+                <div className="text-[11px] text-zinc-400">3-Dart Avg</div>
+                <div className="font-display text-3xl sm:text-4xl font-black accent-text leading-tight mt-0.5">
+                  {s1Avg3}
+                </div>
+                <div className="text-[10px] text-zinc-400 font-mono-stat">
+                  {dpState.s1Points} pts · {s1TreblePct}% T
+                </div>
+              </div>
+            </div>
+            <div className="pt-2 hairline-t flex items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {[0, 1, 2].map((i) => {
+                  const d = dpState.s1VisitDarts[i];
+                  const label = !d
+                    ? '·'
+                    : d.mult === 0
+                      ? 'MISS'
+                      : `${d.mult === 3 ? 'T' : d.mult === 2 ? 'D' : 'S'}${dpState.s1Target}`;
+                  return (
+                    <div
+                      key={i}
+                      className={`w-12 h-8 rounded-lg border flex items-center justify-center font-mono-stat text-[11px] font-bold ${
+                        !d
+                          ? 'bg-[#0d0d10]/80 border-white/[0.08] text-zinc-600'
+                          : d.mult === 0
+                            ? 'bg-rose-950/50 border-rose-700/50 text-rose-300'
+                            : d.mult === 3
+                              ? 'bg-amber-950/60 border-amber-400/60 text-amber-300'
+                              : 'accent-soft accent-text'
+                      }`}
+                    >
+                      {label}
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                disabled={dpUndo.length === 0}
+                onClick={() => {
+                  const prev = dpUndo[dpUndo.length - 1];
+                  if (!prev) return;
+                  setDpUndo((u) => u.slice(0, -1));
+                  setDpState(prev);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-950/55 border border-amber-700/55 text-amber-300 text-xs font-bold disabled:opacity-35 inline-flex items-center gap-1 min-h-[34px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Undo
+              </button>
+            </div>
+          </div>
+
+          {/* Visit strip */}
+          <div className="surface-card rounded-2xl p-2.5">
+            <div className="grid grid-cols-5 gap-1.5 text-center tabular-nums">
+              {Array.from({ length: 10 }, (_, idx) => {
+                const logged = dpState.s1TurnScores[idx];
+                const isCur = idx === Math.floor(dpState.s1DartsThrown / 3);
+                return (
+                  <div
+                    key={idx}
+                    className={`rounded-lg border py-1 text-[10px] ${
+                      isCur
+                        ? 'border-amber-400 bg-amber-950/50 text-white'
+                        : typeof logged === 'number'
+                          ? logged >= 100
+                            ? 'bg-amber-950/40 border-amber-500/40 text-amber-300'
+                            : 'accent-soft border-current/25 text-zinc-100'
+                          : 'surface-inset text-zinc-500'
+                    }`}
+                  >
+                    <div className="font-bold opacity-75">V{idx + 1}</div>
+                    <div className="font-mono-stat font-black">
+                      {typeof logged === 'number' ? logged : '·'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2x2 Power Scoring Keypad */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDpStage1Dart(3)}
+                className="p-4 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 text-zinc-950 text-left min-h-[82px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">
+                  T{dpState.s1Target} (+{dpState.s1Target * 3})
+                </div>
+                <div className="text-xs font-semibold opacity-85 mt-1">Treble · 3×</div>
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDpStage1Dart(2)}
+                className="p-4 rounded-2xl accent-btn text-left min-h-[82px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">
+                  D{dpState.s1Target} (+{dpState.s1Target * 2})
+                </div>
+                <div className="text-xs font-semibold opacity-85 mt-1">Double · 2×</div>
+              </motion.button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDpStage1Dart(1)}
+                className="p-4 rounded-2xl surface-key text-white text-left min-h-[76px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">
+                  S{dpState.s1Target} (+{dpState.s1Target})
+                </div>
+                <div className="text-xs text-zinc-400 mt-1">Single · 1×</div>
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDpStage1Dart(0)}
+                className="p-4 rounded-2xl bg-rose-950/75 border border-rose-700/60 text-rose-100 text-left min-h-[76px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">Miss (0)</div>
+                <div className="text-xs text-rose-300 mt-1">Off target {dpState.s1Target}</div>
+              </motion.button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // STAGE 2: DOUBLES CLOCK (counts toward Doubles Clock records)
+    if (dpState.stage === 2) {
+      const activeTarget = dpDcPool[dpState.s2State.targetIdx] || dpDcPool[0];
+      const completedCount = dpState.s2State.perTarget.filter((r) => r.hits > 0).length;
+      return (
+        <div className="flex-1 flex flex-col gap-2 pb-1">
+          <div className="surface-card-active rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+            {stageStepBar}
+            <div className="flex items-start justify-between gap-2.5">
+              <div>
+                <div className="text-[11px] font-semibold text-zinc-400">
+                  Target {dpState.s2State.targetIdx + 1}/{dpDcPool.length} · Try #
+                  {dpState.s2State.triesOnTarget + 1} · Counts for records
+                </div>
+                <motion.div
+                  key={`dp_s2_${activeTarget.token}`}
+                  initial={{ scale: 1.15, opacity: 0.7 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ type: 'spring', stiffness: 440, damping: 24 }}
+                  className="font-display text-5xl sm:text-6xl font-black text-white leading-none tabular-nums mt-0.5"
+                >
+                  {activeTarget.label}
+                </motion.div>
+              </div>
+              <div className="text-right tabular-nums">
+                <div className="text-[11px] text-zinc-400">Total Darts</div>
+                <div className="font-display text-3xl sm:text-4xl font-extrabold accent-text leading-tight mt-0.5">
+                  {dpState.s2State.totalDarts}
+                </div>
+                <div className="text-[10px] text-zinc-400 mt-0.5">
+                  {completedCount}/{dpDcPool.length} cleared
+                </div>
+              </div>
+            </div>
+            <div className="pt-2 hairline-t flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-zinc-400">
+                {dpState.s2State.triesOnTarget}{' '}
+                {dpState.s2State.triesOnTarget === 1 ? 'try' : 'tries'} on {activeTarget.token}
+              </div>
+              <button
+                type="button"
+                disabled={dpUndo.length === 0}
+                onClick={() => {
+                  const prev = dpUndo[dpUndo.length - 1];
+                  if (!prev) return;
+                  setDpUndo((u) => u.slice(0, -1));
+                  setDpState(prev);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-950/55 border border-amber-700/55 text-amber-300 text-xs font-bold disabled:opacity-35 inline-flex items-center gap-1 min-h-[34px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Undo
+              </button>
+            </div>
+          </div>
+
+          <div className="surface-card rounded-2xl p-2.5 overflow-x-auto no-scrollbar">
+            <div className="flex gap-1.5 min-w-max">
+              {dpState.s2State.perTarget.map((row, idx) => {
+                const isCur = idx === dpState.s2State.targetIdx;
+                const done = row.hits > 0;
+                return (
+                  <div
+                    key={row.token}
+                    className={`w-11 rounded-xl border py-1.5 text-center tabular-nums transition-colors ${
+                      isCur
+                        ? 'border-amber-400 bg-amber-950/50'
+                        : done
+                          ? 'accent-soft border-current/25'
+                          : 'surface-inset border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold text-white">{row.token}</div>
+                    <div className="text-[10px] font-mono-stat text-zinc-400">
+                      {done || (isCur && row.darts > 0) ? `${row.darts}d` : '·'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={handleDpStage2Hit}
+              className="w-full p-4 rounded-2xl accent-btn text-left min-h-[84px] flex items-center justify-between gap-3"
+            >
+              <div>
+                <div className="font-display text-3xl sm:text-4xl font-black uppercase leading-none">
+                  Hit {activeTarget.label}!
+                </div>
+                <div className="text-xs opacity-90 mt-1">
+                  Locks in {dpState.s2State.triesOnTarget + 1}{' '}
+                  {dpState.s2State.triesOnTarget + 1 === 1 ? 'dart' : 'darts'} &amp; advances
+                </div>
+              </div>
+              <CheckCircle2 className="w-8 h-8 shrink-0" />
+            </motion.button>
+            <div className="grid grid-cols-2 gap-2">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => handleDpStage2Miss(1)}
+                className="p-3.5 rounded-2xl surface-key text-white text-left min-h-[72px]"
+              >
+                <div className="font-display text-2xl sm:text-3xl font-black leading-none">
+                  Miss (1)
+                </div>
+                <div className="text-[11px] text-zinc-400 mt-1">+1 dart on {activeTarget.token}</div>
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => handleDpStage2Miss(3)}
+                className="p-3.5 rounded-2xl bg-rose-950/80 border border-rose-700/60 text-rose-100 text-left min-h-[72px]"
+              >
+                <div className="font-display text-2xl sm:text-3xl font-black leading-none">
+                  Miss 3
+                </div>
+                <div className="text-[11px] text-rose-300 mt-1">Full missed turn (+3)</div>
+              </motion.button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // STAGE 3: CHECKOUT LADDER (10 targets, 3 darts each)
+    const dartsLeft = Math.max(1, 3 - dpState.s3DartsInAttempt) as 1 | 2 | 3;
+    const smart = getSmartCheckout(dpState.s3Remaining, true, player.preferredDouble, dartsLeft);
+    return (
+      <div
+        key={shakeKey > 0 ? `dpsk_${shakeKey}` : 'dp_s3_wrap'}
+        className={`flex-1 flex flex-col gap-2 pb-1 ${shakeKey > 0 ? 'animate-bust-shake' : ''}`}
+      >
+        <div className="surface-card-active rounded-2xl p-3 sm:p-3.5 space-y-2">
+          {stageStepBar}
+          <div className="flex items-start justify-between gap-2.5">
+            <div>
+              <div className="text-[11px] font-semibold text-zinc-400">
+                Target {dpState.s3TargetIdx + 1}/10 · Dart {dpState.s3DartsInAttempt + 1}/3 · ≤2d=3pt · 3d=2pt
+              </div>
+              <motion.div
+                key={`${dpState.s3TargetIdx}_${dpState.s3Remaining}`}
+                initial={{ scale: 1.15, opacity: 0.7 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+                className="font-display text-5xl sm:text-6xl font-black text-white leading-none tabular-nums mt-0.5"
+              >
+                {dpState.s3Remaining}
+              </motion.div>
+            </div>
+            <div className="text-right tabular-nums">
+              <div className="text-[11px] text-zinc-400">Checkout Pts</div>
+              <div className="font-display text-3xl sm:text-4xl font-black text-amber-300 leading-tight mt-0.5">
+                {dpState.s3Score}/{DAILY_PRACTICE_CHECKOUT_MAX_SCORE}
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                {dpState.s3Cleared}/{dpState.s3CompletedTargets.length} outs
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 hairline-t flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-amber-400">
+                Recommended Route
+              </div>
+              <div className="text-base font-extrabold text-white tracking-wide truncate mt-0.5">
+                {smart.primary || 'Check route'}
+              </div>
+            </div>
+            <div className="flex gap-1.5 shrink-0">
+              {[0, 1, 2].map((i) => {
+                const v = dpState.s3VisitDarts[i]?.label;
+                return (
+                  <div
+                    key={i}
+                    className={`w-11 h-8 rounded-lg border flex items-center justify-center font-mono-stat text-[11px] font-bold ${
+                      v
+                        ? 'accent-soft accent-text'
+                        : 'bg-[#0d0d10]/80 border-white/[0.08] text-zinc-600'
+                    }`}
+                  >
+                    {v || '·'}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* 10-target mini strip */}
+        <div className="surface-card rounded-2xl p-2 overflow-x-auto no-scrollbar">
+          <div className="flex gap-1 min-w-max">
+            {dpState.s3Targets.map((t, idx) => {
+              const log = dpState.s3CompletedTargets[idx];
+              const isCur = idx === dpState.s3TargetIdx;
+              return (
+                <div
+                  key={`${t}_${idx}`}
+                  className={`w-9 rounded-lg border py-1 text-center text-[10px] font-bold tabular-nums ${
+                    isCur
+                      ? 'border-amber-400 bg-amber-950/55 text-white'
+                      : log
+                        ? log.points === 3
+                          ? 'bg-amber-950/45 border-amber-400/50 text-amber-300'
+                          : log.points === 2
+                            ? 'accent-soft border-current/35 accent-text'
+                            : 'bg-rose-950/35 border-rose-800/40 text-rose-400'
+                        : 'surface-inset text-zinc-500'
+                  }`}
+                >
+                  {t}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Keypad */}
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-4 gap-1.5">
+            {([1, 2, 3] as const).map((mVal) => (
+              <button
+                key={mVal}
+                type="button"
+                onClick={() => setMult(mVal)}
+                className={`py-2 rounded-xl font-bold text-xs min-h-[40px] sm:min-h-[44px] border transition-colors ${
+                  mult === mVal
+                    ? mVal === 1
+                      ? 'bg-zinc-100 text-zinc-950 border-white'
+                      : mVal === 2
+                        ? 'accent-btn border-transparent'
+                        : 'bg-rose-500 text-white border-rose-300'
+                    : 'surface-key text-zinc-300'
+                }`}
+              >
+                {mVal === 1 ? 'Single' : mVal === 2 ? 'Double' : 'Triple'}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={dpUndo.length === 0}
+              onClick={() => {
+                const prev = dpUndo[dpUndo.length - 1];
+                if (!prev) return;
+                setDpUndo((u) => u.slice(0, -1));
+                setDpState(prev);
+              }}
+              className="py-2 rounded-xl font-bold text-xs min-h-[40px] sm:min-h-[44px] bg-amber-950/55 border border-amber-700/55 text-amber-300 disabled:opacity-35 inline-flex items-center justify-center gap-1"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Undo
+            </button>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => handleDpStage3Dart(num)}
+                className="surface-key keypad-btn py-2 rounded-xl text-white font-display text-[22px] sm:text-2xl font-bold tabular-nums min-h-[42px] sm:min-h-[46px] flex items-center justify-center"
+              >
+                {num}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleDpStage3Dart(0, 1)}
+              className="surface-key keypad-btn px-1.5 py-2 rounded-xl text-zinc-300 font-bold text-[11px] sm:text-xs min-h-[42px] sm:min-h-[46px] whitespace-nowrap"
+            >
+              Miss (0)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDpStage3Dart(25, 1)}
+              className="keypad-btn px-1.5 py-2 rounded-xl bg-emerald-950/75 border border-emerald-600/55 text-emerald-300 font-bold text-[11px] sm:text-xs min-h-[42px] sm:min-h-[46px] whitespace-nowrap"
+            >
+              Outer (25)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDpStage3Dart(25, 2)}
+              className="keypad-btn px-1.5 py-2 rounded-xl bg-rose-950/80 border border-rose-600/65 text-rose-300 font-bold text-[11px] sm:text-xs min-h-[42px] sm:min-h-[46px] whitespace-nowrap"
+            >
+              Bull (50)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER: JDC BENCHMARK TEST (57-DART STANDARD)
+  // =========================================================================
+  if (config.kind === 'daily_combine') {
+    const tierInfo = getNextDailyCombineTier(dc57State.totalScore);
+
+    if (dc57State.finished) {
+      return (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-4 pb-4"
+        >
+          <div className="surface-card-active rounded-2xl p-5 text-center space-y-2">
+            <Trophy className="w-10 h-10 mx-auto" style={{ color: tierInfo.current.hex }} />
+            <div className="flex items-center justify-center gap-2">
+              <span
+                className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold uppercase tracking-wider ${tierInfo.current.bgClass} ${tierInfo.current.textClass} ${tierInfo.current.borderClass}`}
+              >
+                {tierInfo.current.id} Tier
+              </span>
+            </div>
+            <h2 className="font-display text-4xl font-black uppercase tracking-tight text-white leading-none">
+              Benchmark Complete
+            </h2>
+            <div
+              className="font-display text-6xl font-black tabular-nums leading-none"
+              style={{ color: tierInfo.current.hex }}
+            >
+              {dc57State.totalScore}
+              <span className="text-2xl text-zinc-400 font-bold"> pts</span>
+            </div>
+            <div className="text-xs font-semibold text-zinc-300 tabular-nums">
+              {tierInfo.next
+                ? `${tierInfo.pointsNeeded} pts from ${tierInfo.next.id} tier (${tierInfo.next.min}+)`
+                : 'Top Gold tier achieved!'}
+            </div>
+            <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden mt-1">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{ width: `${tierInfo.progressPct}%`, backgroundColor: tierInfo.current.hex }}
+              />
+            </div>
+          </div>
+
+          <div className="surface-card rounded-2xl p-4 grid grid-cols-3 gap-2 text-center tabular-nums">
+            <div className="surface-inset rounded-xl p-2.5">
+              <div className="text-[10px] text-zinc-400">Shanghai 10–15</div>
+              <div className="font-display text-2xl font-extrabold text-white mt-0.5">
+                {dc57State.shanghai1Score}
+              </div>
+            </div>
+            <div className="surface-inset rounded-xl p-2.5">
+              <div className="text-[10px] text-zinc-400">Doubles ({dc57State.doublesHit}/21)</div>
+              <div className="font-display text-2xl font-extrabold text-amber-300 mt-0.5">
+                {dc57State.doublesScore}
+              </div>
+            </div>
+            <div className="surface-inset rounded-xl p-2.5">
+              <div className="text-[10px] text-zinc-400">Shanghai 15–20</div>
+              <div className="font-display text-2xl font-extrabold accent-text mt-0.5">
+                {dc57State.shanghai2Score}
+              </div>
+            </div>
+          </div>
+
+          <div className="surface-card rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-zinc-400">
+              <span className="font-bold">Doubles Check ({dc57State.doublesHit}/21)</span>
+              <span className="font-mono-stat">
+                {dc57State.shanghaisHit} Shanghai{dc57State.shanghaisHit === 1 ? '' : 's'} · Bull{' '}
+                {dc57State.bullHit ? 'HIT' : 'Miss'}
+              </span>
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {dc57State.perTarget.map((row) => (
+                <div
+                  key={row.token}
+                  className={`rounded-lg border py-1.5 text-center text-[10px] font-bold tabular-nums ${
+                    row.hits > 0
+                      ? row.token === 'BULL'
+                        ? 'bg-amber-950/60 border-amber-400/60 text-amber-300'
+                        : 'accent-soft border-current/40 accent-text'
+                      : 'surface-inset text-zinc-500 opacity-75'
+                  }`}
+                >
+                  {row.token === 'BULL' ? 'B' : row.token}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {dc57State.hitMap && dc57State.hitMap.totalDarts > 0 && (
+            <DartboardHeatmap
+              hitMap={dc57State.hitMap}
+              title={`${player.name} · JDC Benchmark Heatmap`}
+              compact
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            {onOpenDailyTrends ? (
+              <button
+                type="button"
+                onClick={() => onOpenDailyTrends(player.id, 'daily_combine')}
+                className="py-3.5 px-2 rounded-xl accent-btn font-bold text-sm min-h-[48px] col-span-2"
+              >
+                View Benchmark Trends
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={dc57Undo.length === 0}
+              onClick={() => {
+                const prev = dc57Undo[dc57Undo.length - 1];
+                if (!prev) return;
+                SoundFX.tap();
+                VoiceCaller.clear();
+                setDc57Undo((u) => u.slice(0, -1));
+                setDc57State({ ...prev, finished: false });
+                setSessionSaved(false);
+                if (lastSavedSessionIdRef.current) {
+                  onUndoLastComplete?.(lastSavedSessionIdRef.current);
+                  lastSavedSessionIdRef.current = null;
+                }
+              }}
+              className="py-3.5 px-2 rounded-xl bg-amber-950/55 border border-amber-700/55 text-amber-300 font-bold text-sm min-h-[48px] disabled:opacity-35 inline-flex items-center justify-center gap-1.5"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              Go Back
+            </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="py-3.5 px-2 rounded-xl surface-key text-white font-bold text-sm min-h-[48px]"
+            >
+              Practice Hub
+            </button>
+          </div>
+        </motion.div>
+      );
+    }
+
+    const spec = DAILY_COMBINE_TARGETS[dc57State.dartsThrown] || DAILY_COMBINE_TARGETS[0];
+    const progressPct = Math.round((dc57State.dartsThrown / DAILY_COMBINE_TOTAL_DARTS) * 100);
+    const isDoublesStage = spec.stage === 2;
+    const isBullTarget = isDoublesStage && spec.targetNumber === 25;
+    const stageNums = spec.stage === 1 ? [10, 11, 12, 13, 14, 15] : spec.stage === 3 ? [15, 16, 17, 18, 19, 20] : [];
+    const stageTurnOffset = spec.stage === 3 ? 6 : 0;
+
+    return (
+      <div className="flex-1 flex flex-col gap-2 pb-1">
+        {/* Top Live Scoreboard */}
+        <div className="surface-card-active rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-bold accent-text uppercase tracking-wide">
+              Stage {spec.stage}/3 · {spec.stageLabel}
+            </span>
+            <span className="font-mono-stat text-zinc-400">
+              Dart {dc57State.dartsThrown + 1}/{DAILY_COMBINE_TOTAL_DARTS}
+            </span>
+          </div>
+
+          <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+            <div
+              className="h-full rounded-full accent-bg transition-all duration-200"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+
+          <div className="flex items-start justify-between gap-2.5">
+            <div>
+              <div className="text-[11px] font-semibold text-zinc-400">
+                {isDoublesStage
+                  ? isBullTarget
+                    ? '1 dart · Inner Bull (+100)'
+                    : '1 dart · Double (+50)'
+                  : `Visit dart ${spec.visitDart}/3 · S+D+T = +100`}
+              </div>
+              <motion.div
+                key={`${spec.stage}_${spec.token}`}
+                initial={{ scale: 1.14, opacity: 0.7 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+                className="font-display text-5xl sm:text-6xl font-black text-white leading-none tabular-nums mt-0.5"
+              >
+                {isDoublesStage ? spec.token : `Target ${spec.token}`}
+              </motion.div>
+            </div>
+            <div className="text-right tabular-nums">
+              <div className="text-[11px] text-zinc-400">Total Score</div>
+              <div
+                className="font-display text-3xl sm:text-4xl font-black leading-tight mt-0.5"
+                style={{ color: tierInfo.current.hex }}
+              >
+                {dc57State.totalScore}
+              </div>
+              <div className="text-[10px] font-bold mt-0.5" style={{ color: tierInfo.current.hex }}>
+                {tierInfo.current.id}
+                {tierInfo.next ? ` · +${tierInfo.pointsNeeded} to ${tierInfo.next.id}` : ' (Max!)'}
+              </div>
+            </div>
+          </div>
+
+          {/* Visit dart dots or Stage 2 counter + Undo */}
+          <div className="pt-2 hairline-t flex items-center justify-between gap-2">
+            {isDoublesStage ? (
+              <div className="text-xs font-semibold text-zinc-300 tabular-nums">
+                Doubles hit: <span className="font-bold text-amber-300">{dc57State.doublesHit}</span> / {spec.doubleIdx}
+              </div>
+            ) : (
+              <div className="flex gap-1.5">
+                {[0, 1, 2].map((i) => {
+                  const m = dc57State.visitMults[i];
+                  const label =
+                    m === undefined
+                      ? '·'
+                      : m === 0
+                        ? 'MISS'
+                        : m === 3
+                          ? `T${spec.targetNumber}`
+                          : m === 2
+                            ? `D${spec.targetNumber}`
+                            : `S${spec.targetNumber}`;
+                  return (
+                    <div
+                      key={i}
+                      className={`w-12 h-8 rounded-lg border flex items-center justify-center font-mono-stat text-[11px] font-bold ${
+                        m === undefined
+                          ? 'bg-[#0d0d10]/80 border-white/[0.08] text-zinc-600'
+                          : m === 0
+                            ? 'bg-rose-950/50 border-rose-700/50 text-rose-300'
+                            : m === 3
+                              ? 'bg-amber-950/60 border-amber-400/60 text-amber-300'
+                              : 'accent-soft accent-text'
+                      }`}
+                    >
+                      {label}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={dc57Undo.length === 0}
+              onClick={() => {
+                const prev = dc57Undo[dc57Undo.length - 1];
+                if (!prev) return;
+                setDc57Undo((u) => u.slice(0, -1));
+                setDc57State(prev);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-amber-950/55 border border-amber-700/55 text-amber-300 text-xs font-bold disabled:opacity-35 inline-flex items-center gap-1 min-h-[34px]"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Undo
+            </button>
+          </div>
+        </div>
+
+        {/* Stage Strip */}
+        {isDoublesStage ? (
+          <div className="surface-card rounded-2xl p-2.5">
+            <div className="grid grid-cols-7 gap-1">
+              {dc57State.perTarget.map((row, idx) => {
+                const isCur = idx === spec.doubleIdx;
+                const done = idx < spec.doubleIdx;
+                return (
+                  <div
+                    key={row.token}
+                    className={`rounded-lg border py-1 text-center text-[10px] font-bold tabular-nums transition-colors ${
+                      isCur
+                        ? 'border-amber-400 bg-amber-950/55 text-white'
+                        : done
+                          ? row.hits > 0
+                            ? 'accent-soft border-current/35 accent-text'
+                            : 'bg-rose-950/35 border-rose-800/40 text-rose-400/80'
+                          : 'surface-inset text-zinc-500'
+                    }`}
+                  >
+                    {row.token === 'BULL' ? 'B' : row.token}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="surface-card rounded-2xl p-2.5">
+            <div className="grid grid-cols-6 gap-1.5">
+              {stageNums.map((num, idx) => {
+                const turnIdx = stageTurnOffset + idx;
+                const logged = dc57State.turnScores[turnIdx];
+                const isCur = idx === spec.visitIndex;
+                return (
+                  <div
+                    key={num}
+                    className={`rounded-xl border py-1.5 text-center tabular-nums transition-colors ${
+                      isCur
+                        ? 'border-amber-400 bg-amber-950/50'
+                        : typeof logged === 'number'
+                          ? logged > 0
+                            ? 'accent-soft border-current/25'
+                            : 'bg-rose-950/35 border-rose-800/40'
+                          : 'surface-inset border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold text-white">{num}</div>
+                    <div className="text-[10px] font-mono-stat text-zinc-300">
+                      {typeof logged === 'number' ? logged : '·'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Stage Controls */}
+        {isDoublesStage ? (
+          <div className="space-y-2">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={() => handleDailyCombineDart(2)}
+              className="w-full p-4 rounded-2xl accent-btn text-left min-h-[90px] flex items-center justify-between gap-3"
+            >
+              <div>
+                <div className="font-display text-3xl sm:text-4xl font-black uppercase leading-none">
+                  {isBullTarget ? 'Hit Bull (+100)' : `Hit ${spec.token} (+50)`}
+                </div>
+                <div className="text-xs opacity-90 mt-1">
+                  {isBullTarget ? 'Inner bullseye only · Finishes Stage 2' : 'Locks in double & advances'}
+                </div>
+              </div>
+              <CheckCircle2 className="w-8 h-8 shrink-0" />
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => handleDailyCombineDart(0)}
+              className="w-full p-4 rounded-2xl bg-rose-950/80 border border-rose-700/60 text-rose-100 text-left min-h-[76px]"
+            >
+              <div className="font-display text-3xl font-black leading-none">Miss (0)</div>
+              <div className="text-xs text-rose-300 mt-1">
+                {isBullTarget ? 'Missed inner bull (outer 25 = 0)' : `Missed ${spec.token} · Next target`}
+              </div>
+            </motion.button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDailyCombineDart(3)}
+                className="p-4 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 text-zinc-950 text-left min-h-[78px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">
+                  T{spec.targetNumber} (+{spec.targetNumber * 3})
+                </div>
+                <div className="text-xs font-semibold opacity-85 mt-1">Treble</div>
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDailyCombineDart(2)}
+                className="p-4 rounded-2xl accent-btn text-left min-h-[78px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">
+                  D{spec.targetNumber} (+{spec.targetNumber * 2})
+                </div>
+                <div className="text-xs font-semibold opacity-85 mt-1">Double</div>
+              </motion.button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDailyCombineDart(1)}
+                className="p-4 rounded-2xl surface-key text-white text-left min-h-[74px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">
+                  S{spec.targetNumber} (+{spec.targetNumber})
+                </div>
+                <div className="text-xs text-zinc-400 mt-1">Single bed</div>
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => handleDailyCombineDart(0)}
+                className="p-4 rounded-2xl bg-rose-950/75 border border-rose-700/60 text-rose-100 text-left min-h-[74px]"
+              >
+                <div className="font-display text-3xl font-black leading-none">Miss (0)</div>
+                <div className="text-xs text-rose-300 mt-1">Missed {spec.targetNumber}</div>
+              </motion.button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

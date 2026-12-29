@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Crown, ChevronRight, Flame, Pencil, Plus, Target, Timer, Trash2, TrendingUp, Trophy } from 'lucide-react';
+import { Award, CalendarCheck, Crown, ChevronRight, Flame, Pencil, Plus, Target, Timer, Trash2, TrendingUp, Trophy } from 'lucide-react';
 import { isCamdenClassicMatch } from '../camden';
 import { matchHasHandicap } from '../engine';
 import {
@@ -30,6 +30,8 @@ interface HistoryViewProps {
   onEditMatch?: (original: MatchHistoryItem, updated: MatchHistoryItem) => void;
   canDeleteMatch?: (item: MatchHistoryItem) => boolean;
   onDeleteMatch?: (item: MatchHistoryItem) => void;
+  deletedCount?: number;
+  onOpenTrash?: () => void;
   onClearHistory: () => void;
   onOpenChampionshipHall?: () => void;
   onOpenLogPastCamden?: () => void;
@@ -60,9 +62,15 @@ const HistoryMatchRow = memo<{
       className="w-full text-left space-y-2 active:opacity-80 transition-opacity"
     >
       <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
           <span className="font-bold accent-text truncate">{item.title}</span>
           {isHandicapped && <HandicapBadge compact />}
+          {Boolean(item.editedAt) && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-950/60 border border-sky-400/40 text-sky-300 text-[10px] font-bold leading-none shrink-0">
+              <Pencil className="w-2.5 h-2.5" />
+              Edited
+            </span>
+          )}
         </div>
         <span className="font-mono-stat shrink-0">{item.date}</span>
       </div>
@@ -144,13 +152,25 @@ const HistoryPracticeRow = memo<{
   onSelect: (id: string) => void;
 }>(({ rec, idx, color, onSelect }) => {
   const KindIcon =
-    rec.kind === 'checkout' ? Target : rec.kind === 'doubles_clock' ? Timer : TrendingUp;
+    rec.kind === 'daily_practice'
+      ? CalendarCheck
+      : rec.kind === 'daily_combine'
+        ? Award
+        : rec.kind === 'checkout'
+          ? Target
+          : rec.kind === 'doubles_clock'
+            ? Timer
+            : TrendingUp;
   const kindLabel =
-    rec.kind === 'checkout'
-      ? 'Checkouts'
-      : rec.kind === 'doubles_clock'
-        ? 'Doubles Clock'
-        : 'Scoring';
+    rec.kind === 'daily_practice'
+      ? 'Daily Practice'
+      : rec.kind === 'daily_combine'
+        ? 'Benchmark'
+        : rec.kind === 'checkout'
+          ? 'Checkouts'
+          : rec.kind === 'doubles_clock'
+            ? 'Doubles Clock'
+            : 'Scoring';
   const pal = getPlayerColorPalette(color);
 
   return (
@@ -208,6 +228,8 @@ const HistoryPracticeRow = memo<{
 
 const PRACTICE_KIND_FILTERS: Array<{ id: PracticeKind | 'all'; label: string }> = [
   { id: 'all', label: 'All Drills' },
+  { id: 'daily_practice', label: 'Daily' },
+  { id: 'daily_combine', label: 'Benchmark' },
   { id: 'checkout', label: 'Checkouts' },
   { id: 'doubles_clock', label: 'Dbl Clock' },
   { id: 'scoring', label: 'Scoring' },
@@ -240,6 +262,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onEditMatch,
   canDeleteMatch,
   onDeleteMatch,
+  deletedCount = 0,
+  onOpenTrash,
   onClearHistory,
   onOpenChampionshipHall,
   onOpenLogPastCamden,
@@ -332,6 +356,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     let best3da = 0;
     let bestOut = 0;
     let bestStreak = 0;
+    let dailyBest = 0;
+    let dailySum = 0;
+    let dailyRuns = 0;
+    let dpBest3da = 0;
+    let dpBestCo = -1;
 
     filteredPractice.forEach((s) => {
       const hmDarts = s.hitMap?.totalDarts || 0;
@@ -339,7 +368,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       const sessionDarts = d?.dartsThrown ?? hmDarts;
       totalDarts += sessionDarts;
 
-      if (s.kind === 'checkout' && d) {
+      if (s.kind === 'daily_practice' && d) {
+        if (typeof d.stage1Avg3 === 'number') dpBest3da = Math.max(dpBest3da, d.stage1Avg3);
+        if (typeof d.stage3Score === 'number') dpBestCo = Math.max(dpBestCo, d.stage3Score);
+      } else if (s.kind === 'daily_combine' && d && typeof d.totalPoints === 'number') {
+        dailySum += d.totalPoints;
+        dailyRuns += 1;
+        dailyBest = Math.max(dailyBest, d.totalPoints);
+      } else if (s.kind === 'checkout' && d) {
         coHits += d.hits || 0;
         coAtt += d.attempts || 0;
         bestOut = Math.max(bestOut, d.highestOut || 0);
@@ -373,6 +409,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       best3da: best3da > 0 ? best3da.toFixed(1) : '—',
       bestOut,
       bestStreak,
+      dailyBest: dailyRuns > 0 ? `${dailyBest}` : '—',
+      dailyAvg: dailyRuns > 0 ? `${Math.round(dailySum / dailyRuns)}` : '—',
+      dpBest3da: dpBest3da > 0 ? dpBest3da.toFixed(1) : '—',
+      dpBestCo: dpBestCo >= 0 ? `${dpBestCo}/30` : '—',
     };
   }, [filteredPractice]);
 
@@ -403,28 +443,45 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               : `${filteredPractice.length} session${filteredPractice.length === 1 ? '' : 's'} · ${practiceSummary.totalDarts} darts`}
           </p>
         </div>
-        {scope === 'matches' && history.length > 0 && !isClubMode && (
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.92 }}
-            onClick={onClearHistory}
-            className="px-3.5 py-2 rounded-xl bg-rose-950/45 border border-rose-800/50 text-rose-300 font-bold text-xs min-h-[40px] inline-flex items-center gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Clear
-          </motion.button>
-        )}
-        {scope === 'practice' && practiceSessions.length > 0 && onClearPracticeHistory && !isClubMode && (
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.92 }}
-            onClick={onClearPracticeHistory}
-            className="px-3.5 py-2 rounded-xl bg-rose-950/45 border border-rose-800/50 text-rose-300 font-bold text-xs min-h-[40px] inline-flex items-center gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Clear
-          </motion.button>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {scope === 'matches' && onOpenTrash && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={onOpenTrash}
+              aria-label="Open recently deleted"
+              className={`px-3 py-2 rounded-xl border font-bold text-xs min-h-[40px] inline-flex items-center gap-1.5 ${
+                deletedCount > 0
+                  ? 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+                  : 'surface-key text-zinc-300 border-transparent'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Bin{deletedCount > 0 ? ` (${deletedCount})` : ''}
+            </motion.button>
+          )}
+          {scope === 'matches' && history.length > 0 && !isClubMode && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={onClearHistory}
+              className="px-3.5 py-2 rounded-xl bg-rose-950/45 border border-rose-800/50 text-rose-300 font-bold text-xs min-h-[40px] inline-flex items-center gap-1.5"
+            >
+              Clear
+            </motion.button>
+          )}
+          {scope === 'practice' && practiceSessions.length > 0 && onClearPracticeHistory && !isClubMode && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={onClearPracticeHistory}
+              className="px-3.5 py-2 rounded-xl bg-rose-950/45 border border-rose-800/50 text-rose-300 font-bold text-xs min-h-[40px] inline-flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear
+            </motion.button>
+          )}
+        </div>
       </div>
 
       {/* Matches vs Practice Scope Switcher */}
@@ -643,7 +700,37 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       {practiceSummary.totalDarts}
                     </div>
                   </div>
-                  {practiceKind === 'checkout' ? (
+                  {practiceKind === 'daily_practice' ? (
+                    <>
+                      <div className="surface-inset rounded-xl p-2.5">
+                        <div className="text-[10px] text-zinc-400">Best 3DA</div>
+                        <div className="font-display text-2xl font-extrabold accent-text mt-0.5">
+                          {practiceSummary.dpBest3da}
+                        </div>
+                      </div>
+                      <div className="surface-inset rounded-xl p-2.5">
+                        <div className="text-[10px] text-zinc-400">Best CO</div>
+                        <div className="font-display text-2xl font-extrabold text-amber-300 mt-0.5">
+                          {practiceSummary.dpBestCo}
+                        </div>
+                      </div>
+                    </>
+                  ) : practiceKind === 'daily_combine' ? (
+                    <>
+                      <div className="surface-inset rounded-xl p-2.5">
+                        <div className="text-[10px] text-zinc-400">Best Score</div>
+                        <div className="font-display text-2xl font-extrabold accent-text mt-0.5">
+                          {practiceSummary.dailyBest}
+                        </div>
+                      </div>
+                      <div className="surface-inset rounded-xl p-2.5">
+                        <div className="text-[10px] text-zinc-400">Avg Score</div>
+                        <div className="font-display text-2xl font-extrabold text-amber-300 mt-0.5">
+                          {practiceSummary.dailyAvg}
+                        </div>
+                      </div>
+                    </>
+                  ) : practiceKind === 'checkout' ? (
                     <>
                       <div className="surface-inset rounded-xl p-2.5">
                         <div className="text-[10px] text-zinc-400">Out Rate</div>
@@ -776,9 +863,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         {pendingDeleteMatch && (
           <div className="space-y-4">
             <p className="text-sm text-zinc-300">
-              Remove <span className="font-bold text-white">{pendingDeleteMatch.winnerName}</span>&apos;s{' '}
-              <span className="font-bold text-white">{pendingDeleteMatch.title}</span> match from{' '}
-              {isClubMode ? 'club history' : 'match history'}? This can&apos;t be undone.
+              Move <span className="font-bold text-white">{pendingDeleteMatch.winnerName}</span>&apos;s{' '}
+              <span className="font-bold text-white">{pendingDeleteMatch.title}</span> match to{' '}
+              <span className="font-bold text-white">Recently Deleted</span>? You can restore it for 30 days before it expires.
             </p>
             <div className="flex gap-2">
               <button

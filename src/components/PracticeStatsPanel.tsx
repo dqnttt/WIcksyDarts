@@ -1,8 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ChevronRight, Target, Timer, TrendingDown, TrendingUp } from 'lucide-react';
+import { Award, CalendarCheck, ChevronRight, Target, Timer, TrendingDown, TrendingUp } from 'lucide-react';
 import {
   buildPracticeHeatmap,
+  DAILY_PRACTICE_CHECKOUT_MAX_SCORE,
+  getDailyCombineTier,
+  getDailyPracticeStatus,
+  getDaysSinceLastBenchmark,
   getPlayerColorPalette,
   matchScoringDrillPresetByTitle,
   type PracticeKind,
@@ -17,13 +21,28 @@ import { PracticeDetailModal } from './PracticeDetailModal';
 interface PracticeStatsPanelProps {
   players: PlayerProfile[];
   practiceSessions: PracticeSessionRecord[];
+  focusRequest?: { token: number; mode: PracticeKind; playerId?: string } | null;
 }
 
 type RangeKey = 10 | 25 | 'all';
 type ScoringFilter = 'all' | ScoringDrillId;
 type DoublesVariant = 'all' | 'std' | 'bull';
 type CheckoutFilter = 'all' | '121' | 'catch40';
-type MetricKey = 'dc_darts' | 'dc_first' | 'co_pct' | 'co_streak' | 'co_peak' | 'co_c40' | 'sc_3da' | 'sc_acc';
+type MetricKey =
+  | 'dp_scoring_3da'
+  | 'dp_doubles_darts'
+  | 'dp_checkout_pts'
+  | 'daily_total'
+  | 'daily_shanghai'
+  | 'daily_doubles'
+  | 'dc_darts'
+  | 'dc_first'
+  | 'co_pct'
+  | 'co_streak'
+  | 'co_peak'
+  | 'co_c40'
+  | 'sc_3da'
+  | 'sc_acc';
 
 interface PointItem {
   session: PracticeSessionRecord;
@@ -38,24 +57,39 @@ const MODE_OPTIONS: Array<{
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'doubles_clock', label: 'Dbl Clock', Icon: Timer },
-  { id: 'checkout', label: 'Checkouts', Icon: Target },
+  { id: 'daily_practice', label: 'Daily', Icon: CalendarCheck },
+  { id: 'daily_combine', label: 'Bench', Icon: Award },
+  { id: 'doubles_clock', label: 'Doubles', Icon: Timer },
+  { id: 'checkout', label: 'Outs', Icon: Target },
   { id: 'scoring', label: 'Scoring', Icon: TrendingUp },
 ];
 
 export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
   players,
   practiceSessions,
+  focusRequest = null,
 }) => {
   const [playerId, setPlayerId] = useState<string>(players[0]?.id || 'all');
-  const [mode, setMode] = useState<PracticeKind>('doubles_clock');
+  const [mode, setMode] = useState<PracticeKind>('daily_practice');
   const [range, setRange] = useState<RangeKey>(10);
   const [doublesVariant, setDoublesVariant] = useState<DoublesVariant>('all');
   const [checkoutFilter, setCheckoutFilter] = useState<CheckoutFilter>('all');
   const [scoringFilter, setScoringFilter] = useState<ScoringFilter>('all');
-  const [metric, setMetric] = useState<MetricKey>('dc_darts');
+  const [metric, setMetric] = useState<MetricKey>('dp_scoring_3da');
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const [openedSession, setOpenedSession] = useState<PracticeSessionRecord | null>(null);
+
+  useEffect(() => {
+    if (!focusRequest || focusRequest.token <= 0) return;
+    setMode(focusRequest.mode);
+    if (focusRequest.playerId) setPlayerId(focusRequest.playerId);
+    if (focusRequest.mode === 'daily_practice') setMetric('dp_scoring_3da');
+    else if (focusRequest.mode === 'daily_combine') setMetric('daily_total');
+    else if (focusRequest.mode === 'doubles_clock') setMetric('dc_darts');
+    else if (focusRequest.mode === 'checkout') setMetric('co_pct');
+    else setMetric('sc_3da');
+    setActiveIdx(null);
+  }, [focusRequest]);
 
   const playerOptions = useMemo(() => {
     const map = new Map<string, { id: string; name: string; color: string }>();
@@ -76,7 +110,9 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
   const selectMode = (next: PracticeKind) => {
     setMode(next);
     setActiveIdx(null);
-    if (next === 'doubles_clock') setMetric('dc_darts');
+    if (next === 'daily_practice') setMetric('dp_scoring_3da');
+    else if (next === 'daily_combine') setMetric('daily_total');
+    else if (next === 'doubles_clock') setMetric('dc_darts');
     else if (next === 'checkout') {
       setMetric(
         checkoutFilter === '121'
@@ -120,6 +156,20 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
 
   // Metric metadata
   const metricOptions = useMemo<Array<{ id: MetricKey; label: string; higherBetter: boolean; unit: string }>>(() => {
+    if (mode === 'daily_practice') {
+      return [
+        { id: 'dp_scoring_3da', label: 'Power 3DA', higherBetter: true, unit: '' },
+        { id: 'dp_doubles_darts', label: 'Doubles Darts', higherBetter: false, unit: 'd' },
+        { id: 'dp_checkout_pts', label: 'Checkout Pts', higherBetter: true, unit: '' },
+      ];
+    }
+    if (mode === 'daily_combine') {
+      return [
+        { id: 'daily_total', label: 'Total Score', higherBetter: true, unit: '' },
+        { id: 'daily_shanghai', label: 'Shanghai Pts', higherBetter: true, unit: '' },
+        { id: 'daily_doubles', label: 'Doubles Hit', higherBetter: true, unit: '' },
+      ];
+    }
     if (mode === 'doubles_clock') {
       return [
         { id: 'dc_darts', label: 'Total Darts', higherBetter: false, unit: 'd' },
@@ -158,7 +208,57 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
       const d = s.details;
       if (!d) continue;
       const dateShort = s.date.split(',')[0] || s.date;
-      if (metricMeta.id === 'dc_darts' && d.dartsThrown > 0) {
+      if (metricMeta.id === 'dp_scoring_3da' && typeof d.stage1Avg3 === 'number') {
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `${d.stage1Target ?? 20}s · ${d.stage1Points ?? 0} pts (${d.stage1TreblePct ?? 0}% T) · ${s.playerName}`,
+          value: Number(d.stage1Avg3.toFixed(1)),
+          fmt: d.stage1Avg3.toFixed(1),
+        });
+      } else if (metricMeta.id === 'dp_doubles_darts' && typeof d.stage2Darts === 'number' && d.stage2Darts > 0) {
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `${d.includeBull ? 'D1–D20 + Bull' : 'D1–D20'} · ${d.stage2FirstHits ?? 0} 1-dart · ${s.playerName}`,
+          value: d.stage2Darts,
+          fmt: `${d.stage2Darts}d`,
+        });
+      } else if (metricMeta.id === 'dp_checkout_pts' && typeof d.stage3Score === 'number') {
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `${d.stage3Cleared ?? 0}/10 cleared (${d.stage3Mode === 'random' ? '41–100' : 'Std'}) · ${s.playerName}`,
+          value: d.stage3Score,
+          fmt: `${d.stage3Score}/${DAILY_PRACTICE_CHECKOUT_MAX_SCORE}`,
+        });
+      } else if (metricMeta.id === 'daily_total' && typeof d.totalPoints === 'number') {
+        const tierId = d.combineTier ?? getDailyCombineTier(d.totalPoints).id;
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `${tierId} Tier · ${s.playerName}`,
+          value: d.totalPoints,
+          fmt: `${d.totalPoints}`,
+        });
+      } else if (metricMeta.id === 'daily_shanghai') {
+        const shSum = (d.shanghai1Score ?? 0) + (d.shanghai2Score ?? 0);
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `S1 ${d.shanghai1Score ?? 0} + S2 ${d.shanghai2Score ?? 0} · ${s.playerName}`,
+          value: shSum,
+          fmt: `${shSum}`,
+        });
+      } else if (metricMeta.id === 'daily_doubles' && typeof d.doublesHit === 'number') {
+        out.push({
+          session: s,
+          date: dateShort,
+          label: `${d.doublesHit}/21 doubles${d.bullHit ? ' + Bull' : ''} · ${s.playerName}`,
+          value: d.doublesHit,
+          fmt: `${d.doublesHit}/21`,
+        });
+      } else if (metricMeta.id === 'dc_darts' && d.dartsThrown > 0) {
         out.push({
           session: s,
           date: dateShort,
@@ -255,12 +355,36 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
     let sc140 = 0;
     let sc100 = 0;
     let scHighTurn = 0;
+    let dailyBest = 0;
+    let dailySum = 0;
+    let dailyCount = 0;
+    let dailyDblSum = 0;
+    let dpBest3da = 0;
+    let dpBestDc: number | null = null;
+    let dpBestCo = -1;
+    let dpCount = 0;
 
     for (const s of matchingSessions) {
       const d = s.details;
       if (!d) continue;
       totalDarts += d.dartsThrown || 0;
-      if (mode === 'doubles_clock') {
+      if (mode === 'daily_practice') {
+        dpCount += 1;
+        if (typeof d.stage1Avg3 === 'number') dpBest3da = Math.max(dpBest3da, d.stage1Avg3);
+        if (typeof d.stage2Darts === 'number' && d.stage2Darts > 0) {
+          if (dpBestDc === null || d.stage2Darts < dpBestDc) dpBestDc = d.stage2Darts;
+        }
+        if (typeof d.stage3Score === 'number') dpBestCo = Math.max(dpBestCo, d.stage3Score);
+      } else if (mode === 'daily_combine') {
+        if (typeof d.totalPoints === 'number') {
+          dailySum += d.totalPoints;
+          dailyCount += 1;
+          dailyBest = Math.max(dailyBest, d.totalPoints);
+        }
+        if (typeof d.doublesHit === 'number') {
+          dailyDblSum += d.doublesHit;
+        }
+      } else if (mode === 'doubles_clock') {
         if (d.dartsThrown > 0) {
           if (d.includeBull) {
             if (bestDcBull === null || d.dartsThrown < bestDcBull) bestDcBull = d.dartsThrown;
@@ -294,6 +418,11 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
       }
     }
 
+    const daysSinceBench =
+      effectivePlayerId !== 'all'
+        ? getDaysSinceLastBenchmark(practiceSessions, effectivePlayerId)
+        : null;
+
     return {
       sessions: matchingSessions.length,
       totalDarts,
@@ -312,8 +441,22 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
       scTons: `${sc100 + sc140 + sc180}`,
       sc180: `${sc180}`,
       scHighTurn: scHighTurn > 0 ? `${scHighTurn}` : '—',
+      dailyBest,
+      dailyBestLabel: dailyCount > 0 ? `${dailyBest}` : '—',
+      dailyTierLabel: dailyCount > 0 ? getDailyCombineTier(dailyBest).id : '—',
+      dailyAvgLabel: dailyCount > 0 ? `${Math.round(dailySum / dailyCount)}` : '—',
+      dailyAvgDbl: dailyCount > 0 ? `${(dailyDblSum / dailyCount).toFixed(1)}/21` : '—',
+      daysSinceBenchLabel:
+        daysSinceBench === null ? '—' : daysSinceBench === 0 ? 'Today' : `${daysSinceBench}d ago`,
+      dpBest3daLabel: dpCount > 0 && dpBest3da > 0 ? dpBest3da.toFixed(1) : '—',
+      dpBestDcLabel: dpBestDc !== null ? `${dpBestDc}d` : '—',
+      dpBestCoLabel: dpBestCo >= 0 ? `${dpBestCo}/${DAILY_PRACTICE_CHECKOUT_MAX_SCORE}` : '—',
+      dpStreak:
+        effectivePlayerId !== 'all'
+          ? getDailyPracticeStatus(practiceSessions, effectivePlayerId).streakDays
+          : 0,
     };
-  }, [matchingSessions, mode]);
+  }, [matchingSessions, mode, effectivePlayerId, practiceSessions]);
 
   const summary = useMemo(() => {
     if (points.length === 0) return null;
@@ -327,9 +470,10 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
       const lateAvg = vals.slice(mid).reduce((a, b) => a + b, 0) / (vals.length - mid);
       delta = lateAvg - earlyAvg;
     }
+    const isDecimal = metricMeta.id === 'sc_3da' || metricMeta.id === 'dp_scoring_3da';
     return {
-      avg: `${metricMeta.id === 'sc_3da' ? avg.toFixed(1) : Math.round(avg)}${metricMeta.unit}`,
-      best: `${metricMeta.id === 'sc_3da' ? best.toFixed(1) : Math.round(best)}${metricMeta.unit}`,
+      avg: `${isDecimal ? avg.toFixed(1) : Math.round(avg)}${metricMeta.unit}`,
+      best: `${isDecimal ? best.toFixed(1) : Math.round(best)}${metricMeta.unit}`,
       delta,
     };
   }, [points, metricMeta]);
@@ -449,7 +593,7 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
         </div>
 
         {/* Practice Mode Switcher */}
-        <div className="grid grid-cols-3 gap-1 surface-inset p-1 rounded-xl">
+        <div className="grid grid-cols-5 gap-1 surface-inset p-1 rounded-xl">
           {MODE_OPTIONS.map(({ id, label, Icon }) => {
             const active = mode === id;
             return (
@@ -457,12 +601,12 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
                 key={id}
                 type="button"
                 onClick={() => selectMode(id)}
-                className={`py-2 rounded-lg text-xs font-bold min-h-[38px] inline-flex items-center justify-center gap-1 transition-colors ${
+                className={`py-2 px-0.5 rounded-lg text-[10px] font-bold min-h-[46px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   active ? 'accent-btn' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="whitespace-nowrap">{label}</span>
+                <span className="whitespace-nowrap leading-none">{label}</span>
               </button>
             );
           })}
@@ -563,7 +707,7 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
         )}
 
         {/* Metric Toggle */}
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className={`grid gap-1.5 ${metricOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
           {metricOptions.map((opt) => (
             <button
               key={opt.id}
@@ -572,7 +716,7 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
                 setMetric(opt.id);
                 setActiveIdx(null);
               }}
-              className={`py-2 px-2.5 rounded-lg border text-xs font-bold min-h-[36px] transition-colors ${
+              className={`py-2 px-2 rounded-lg border text-xs font-bold min-h-[36px] transition-colors ${
                 metricMeta.id === opt.id
                   ? 'accent-soft accent-text border-current/40'
                   : 'surface-inset text-zinc-400 hover:text-zinc-200'
@@ -589,13 +733,17 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
         <div className="flex items-center justify-between gap-2 pb-2 hairline-b">
           <h3 className="font-display text-xl font-extrabold uppercase tracking-tight text-white leading-none">
             {activePlayer ? activePlayer.name : 'All Players'} ·{' '}
-            {mode === 'doubles_clock'
-              ? 'Doubles Clock'
-              : mode === 'checkout'
-                ? 'Checkout Practice'
-                : scoringFilter === 'all'
-                  ? 'Scoring Drills'
-                  : SCORING_DRILL_PRESETS.find((p) => p.id === scoringFilter)?.shortLabel}
+            {mode === 'daily_practice'
+              ? 'Daily Practice'
+              : mode === 'daily_combine'
+                ? 'JDC Benchmark Test'
+                : mode === 'doubles_clock'
+                  ? 'Doubles Clock'
+                  : mode === 'checkout'
+                    ? 'Checkout Practice'
+                    : scoringFilter === 'all'
+                      ? 'Scoring Drills'
+                      : SCORING_DRILL_PRESETS.find((p) => p.id === scoringFilter)?.shortLabel}
           </h3>
           <span className="font-mono-stat text-[11px] text-zinc-400">
             {modeStats.sessions} run{modeStats.sessions === 1 ? '' : 's'}
@@ -603,7 +751,85 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
         </div>
 
         <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
-          {mode === 'doubles_clock' ? (
+          {mode === 'daily_practice' ? (
+            <>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Best Power 3DA</div>
+                <div className="font-mono-stat text-base font-bold mt-0.5" style={{ color: pal.text }}>
+                  {modeStats.dpBest3daLabel}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Best Doubles</div>
+                <div className="font-mono-stat text-base font-bold text-sky-300 mt-0.5">
+                  {modeStats.dpBestDcLabel}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Best Checkouts</div>
+                <div className="font-mono-stat text-base font-bold text-amber-300 mt-0.5">
+                  {modeStats.dpBestCoLabel}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Streak</div>
+                <div className="font-mono-stat text-base font-bold text-amber-300 mt-0.5">
+                  {effectivePlayerId !== 'all' ? `${modeStats.dpStreak}d` : '—'}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Runs</div>
+                <div className="font-mono-stat text-base font-bold text-white mt-0.5">
+                  {modeStats.sessions}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Total Darts</div>
+                <div className="font-mono-stat text-base font-bold text-white mt-0.5">
+                  {modeStats.totalDarts}
+                </div>
+              </div>
+            </>
+          ) : mode === 'daily_combine' ? (
+            <>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Best Score</div>
+                <div className="font-mono-stat text-base font-bold mt-0.5" style={{ color: pal.text }}>
+                  {modeStats.dailyBestLabel}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Best Tier</div>
+                <div className="font-mono-stat text-base font-bold text-amber-300 mt-0.5">
+                  {modeStats.dailyTierLabel}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Avg Score</div>
+                <div className="font-mono-stat text-base font-bold text-white mt-0.5">
+                  {modeStats.dailyAvgLabel}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Avg Doubles</div>
+                <div className="font-mono-stat text-base font-bold text-sky-300 mt-0.5">
+                  {modeStats.dailyAvgDbl}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Last Test</div>
+                <div className="font-mono-stat text-base font-bold text-amber-300 mt-0.5">
+                  {effectivePlayerId !== 'all' ? modeStats.daysSinceBenchLabel : '—'}
+                </div>
+              </div>
+              <div className="surface-inset rounded-xl p-2.5">
+                <div className="text-[10px] text-zinc-400">Total Darts</div>
+                <div className="font-mono-stat text-base font-bold text-white mt-0.5">
+                  {modeStats.totalDarts}
+                </div>
+              </div>
+            </>
+          ) : mode === 'doubles_clock' ? (
             <>
               <div className="surface-inset rounded-xl p-2.5">
                 <div className="text-[10px] text-zinc-400">Best D1–D20</div>
@@ -727,7 +953,9 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
                       <TrendingDown className="w-3.5 h-3.5" />
                     )}
                     {summary.delta > 0 ? '+' : ''}
-                    {metricMeta.id === 'sc_3da' ? summary.delta.toFixed(1) : Math.round(summary.delta)}
+                    {metricMeta.id === 'sc_3da' || metricMeta.id === 'dp_scoring_3da'
+                      ? summary.delta.toFixed(1)
+                      : Math.round(summary.delta)}
                     {metricMeta.unit}
                   </div>
                 )}
@@ -827,12 +1055,18 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
         </motion.div>
       )}
 
-      {/* Heatmap for Checkout & Scoring drills (omitted for Doubles Clock) */}
+      {/* Heatmap for Daily Combine, Checkout & Scoring drills */}
       {mode !== 'doubles_clock' && practiceHitMap.totalDarts > 0 && (
         <DartboardHeatmap
           hitMap={practiceHitMap}
           title={`${activePlayer ? activePlayer.name : 'All Players'} · ${
-            mode === 'checkout' ? 'Checkout' : 'Scoring'
+            mode === 'daily_practice'
+              ? 'Daily Practice'
+              : mode === 'daily_combine'
+                ? 'JDC Benchmark'
+                : mode === 'checkout'
+                  ? 'Checkout'
+                  : 'Scoring'
           } Heatmap`}
           compact
         />

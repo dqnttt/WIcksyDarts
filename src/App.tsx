@@ -46,9 +46,13 @@ import {
   reassignClubPracticePlayer,
   reclaimClubOwner,
   removeClubMember,
+  restoreClubMatch,
+  restoreClubPlayer,
   sanitizeId,
   saveActiveClubId,
   saveDeviceName,
+  softDeleteClubMatch,
+  softDeleteClubPlayer,
   updateClubMatch,
   updateClubPlayerOrder,
   uploadClubMatch,
@@ -64,6 +68,7 @@ import { HandicapBadge } from './components/HandicapBadge';
 import { LaunchSplash } from './components/LaunchSplash';
 import { MatchView } from './components/MatchView';
 import { Modal } from './components/Modal';
+import { RecentlyDeletedModal } from './components/RecentlyDeletedModal';
 import { PlayView } from './components/PlayView';
 import { ToastBanner, type ToastMessage } from './components/ToastBanner';
 
@@ -175,6 +180,7 @@ import {
   ensurePlayerSchema,
   exportBackupJson,
   loadInitialData,
+  loadTrashBin,
   mergeBackupData,
   parseBackupPayload,
   persistActiveMatch,
@@ -182,7 +188,10 @@ import {
   persistPlayers,
   persistSavedGames,
   persistSettings,
+  persistTrashBin,
+  pruneExpiredTrash,
   schedulePersistActiveMatch,
+  TRASH_RETENTION_MS,
   vaultRead,
 } from './storage';
 import type {
@@ -202,6 +211,9 @@ import type {
   SavedGameEntry,
   TabId,
   TournamentState,
+  TrashBin,
+  TrashedMatchItem,
+  TrashedPlayerItem,
   TvCastPayload,
   TvCelebrationPayload,
   TvDartEventPayload,
@@ -275,6 +287,11 @@ export default function App() {
   }, []);
   const [historyScope, setHistoryScope] = useState<'matches' | 'practice'>('matches');
   const [statsOpenHallToken, setStatsOpenHallToken] = useState<number>(0);
+  const [practiceTrendsFocus, setPracticeTrendsFocus] = useState<{
+    token: number;
+    mode: ActivePracticeConfig['kind'];
+    playerId?: string;
+  } | null>(null);
   const [logPastCamdenOpen, setLogPastCamdenOpen] = useState<boolean>(false);
   const [playHubTab, setPlayHubTab] = useState<'match' | 'practice'>('match');
   const [practiceStore, setPracticeStore] = useState<PracticeStore>(() => loadPracticeStore());
@@ -449,6 +466,7 @@ export default function App() {
   } | null>(null);
   const lastPracticeRollbackRef = useRef<{
     sessionId: string;
+    extraSessionIds: string[];
     prevStore: PracticeStore;
     clubId: string | null;
     uploadPromise: Promise<void> | null;
@@ -494,12 +512,28 @@ export default function App() {
   });
 
   const isClubMode = Boolean(activeClubId && activeClub && clubLoaded);
+  const isClubOwner = !isClubMode || (Boolean(activeClub?.ownerUid) && activeClub?.ownerUid === deviceId);
+
+  const [trashBin, setTrashBin] = useState<TrashBin>(() => loadTrashBin());
+  const [trashModalState, setTrashModalState] = useState<{
+    open: boolean;
+    scope: 'matches' | 'players';
+  }>({ open: false, scope: 'matches' });
+
+  const activeClubPlayerDocs = useMemo(
+    () => clubPlayerDocs.filter((cp) => !cp.deletedAt),
+    [clubPlayerDocs]
+  );
+  const activeClubMatches = useMemo(
+    () => clubMatches.filter((m) => !m.deletedAt),
+    [clubMatches]
+  );
 
   const syncedClubPlayers = useMemo(() => {
     const order = activeClub?.playerOrder;
     const orderedDocs =
       Array.isArray(order) && order.length > 0
-        ? [...clubPlayerDocs].sort((a, b) => {
+        ? [...activeClubPlayerDocs].sort((a, b) => {
             const idxA = order.indexOf(a.id);
             const idxB = order.indexOf(b.id);
             if (idxA === -1 && idxB === -1) return 0;
@@ -507,15 +541,40 @@ export default function App() {
             if (idxB === -1) return -1;
             return idxA - idxB;
           })
-        : clubPlayerDocs;
+        : activeClubPlayerDocs;
     return buildAllVirtualPlayersFromHistory(
       orderedDocs.map((cp) => clubPlayerDocToProfile(cp)),
-      clubMatches
+      activeClubMatches
     );
-  }, [clubPlayerDocs, clubMatches, activeClub?.playerOrder]);
+  }, [activeClubPlayerDocs, activeClubMatches, activeClub?.playerOrder]);
 
   const activePlayers = isClubMode ? syncedClubPlayers : players;
-  const activeHistory = isClubMode ? clubMatches : history;
+  const activeHistory = isClubMode ? activeClubMatches : history;
+
+  const trashedMatches = useMemo<TrashedMatchItem[]>(() => {
+    const now = Date.now();
+    if (isClubMode) {
+      return clubMatches
+        .filter((m) => typeof m.deletedAt === 'number' && now - m.deletedAt < TRASH_RETENTION_MS)
+        .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0))
+        .map((m) => ({ item: m, deletedAt: m.deletedAt! }));
+    }
+    return pruneExpiredTrash(trashBin, now).matches.sort((a, b) => b.deletedAt - a.deletedAt);
+  }, [isClubMode, clubMatches, trashBin]);
+
+  const trashedPlayers = useMemo<TrashedPlayerItem[]>(() => {
+    const now = Date.now();
+    if (isClubMode) {
+      return clubPlayerDocs
+        .filter((cp) => typeof cp.deletedAt === 'number' && now - cp.deletedAt < TRASH_RETENTION_MS)
+        .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0))
+        .map((cp) => ({
+          player: buildVirtualPlayerFromHistory(clubPlayerDocToProfile(cp), activeClubMatches),
+          deletedAt: cp.deletedAt!,
+        }));
+    }
+    return pruneExpiredTrash(trashBin, now).players.sort((a, b) => b.deletedAt - a.deletedAt);
+  }, [isClubMode, clubPlayerDocs, activeClubMatches, trashBin]);
   const activePracticeSessions = useMemo(
     () =>
       (isClubMode ? clubPracticeSessions : practiceStore.sessions).filter((s) =>
@@ -1694,7 +1753,7 @@ export default function App() {
     (overridePlayerIds?: string[], overrideSetupPatch?: Partial<MatchSetup>) => {
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
       VoiceCaller.clear();
-      SoundFX.stopVictorySong();
+      SoundFX.fadeOutVictorySong(1400);
       const effectiveSetup = overrideSetupPatch ? { ...setup, ...overrideSetupPatch } : setup;
       const created = createMatchState(effectiveSetup, playersRef.current, overridePlayerIds);
       if ('error' in created) {
@@ -1716,7 +1775,7 @@ export default function App() {
     (overridePlayerIds?: string[]) => {
       if (cpuTimerRef.current) clearTimeout(cpuTimerRef.current);
       VoiceCaller.clear();
-      SoundFX.stopVictorySong();
+      SoundFX.fadeOutVictorySong(1400);
       const created = createMatchState(setup, playersRef.current, overridePlayerIds);
       if ('error' in created) {
         showToast(created.error, true);
@@ -3540,15 +3599,21 @@ export default function App() {
 
   const handleConfirmDeletePlayer = useCallback(() => {
     if (!confirmDeletePlayer) return;
-    const targetId = confirmDeletePlayer.id;
+    if (isClubMode && !isClubOwner) {
+      showToast('Only the club leader can delete players', true);
+      setConfirmDeletePlayer(null);
+      return;
+    }
+    const targetPlayer = confirmDeletePlayer;
+    const targetId = targetPlayer.id;
     if (isClubMode && activeClubId) {
-      deleteClubPlayer(activeClubId, targetId)
+      softDeleteClubPlayer(activeClubId, targetId, deviceId)
         .then(() => {
           setSetup((prev) => ({
             ...prev,
             selectedPlayerIds: prev.selectedPlayerIds.filter((id) => id !== targetId),
           }));
-          showToast('Player removed from club');
+          showToast(`${targetPlayer.name} moved to Recently Deleted (30d)`);
         })
         .catch(() => {
           showToast('Could not remove player from club', true);
@@ -3559,13 +3624,19 @@ export default function App() {
     const next = players.filter((p) => p.id !== targetId);
     setPlayers(next);
     persistPlayers(next);
+    const nextTrash = pruneExpiredTrash({
+      matches: trashBin.matches,
+      players: [{ player: targetPlayer, deletedAt: Date.now() }, ...trashBin.players.filter((p) => p.player.id !== targetId)],
+    });
+    setTrashBin(nextTrash);
+    persistTrashBin(nextTrash);
     setSetup((prev) => ({
       ...prev,
       selectedPlayerIds: prev.selectedPlayerIds.filter((id) => id !== targetId),
     }));
     setConfirmDeletePlayer(null);
-    showToast('Player removed');
-  }, [confirmDeletePlayer, isClubMode, activeClubId, players, showToast]);
+    showToast(`${confirmDeletePlayer.name} moved to Recently Deleted (30d)`);
+  }, [confirmDeletePlayer, isClubMode, isClubOwner, activeClubId, deviceId, players, trashBin, showToast]);
 
   const handleMoveRosterPlayer = useCallback(
     (playerId: string, dir: -1 | 1) => {
@@ -3649,19 +3720,158 @@ export default function App() {
 
   const handleDeleteMatch = useCallback(
     (item: MatchHistoryItem) => {
+      if (isClubMode && !isClubOwner) {
+        showToast('Only the club leader can delete matches', true);
+        return;
+      }
       if (isClubMode && activeClubId) {
-        deleteClubMatch(activeClubId, item.id)
-          .then(() => showToast('Match removed from club'))
+        softDeleteClubMatch(activeClubId, item.id, deviceId)
+          .then(() => showToast('Match moved to Recently Deleted (30d)'))
           .catch(() => showToast('Could not remove match from club', true));
         return;
       }
       const next = history.filter((h) => h.id !== item.id);
       setHistory(next);
       persistHistory(next);
-      showToast('Match removed');
+      const nextTrash = pruneExpiredTrash({
+        matches: [{ item, deletedAt: Date.now() }, ...trashBin.matches.filter((m) => m.item.id !== item.id)],
+        players: trashBin.players,
+      });
+      setTrashBin(nextTrash);
+      persistTrashBin(nextTrash);
+      showToast('Match moved to Recently Deleted (30d)');
     },
-    [isClubMode, activeClubId, history, showToast]
+    [isClubMode, isClubOwner, activeClubId, deviceId, history, trashBin, showToast]
   );
+
+  const handleRestoreMatch = useCallback(
+    (matchId: string) => {
+      if (isClubMode && !isClubOwner) {
+        showToast('Only the club leader can restore matches', true);
+        return;
+      }
+      if (isClubMode && activeClubId) {
+        restoreClubMatch(activeClubId, matchId, deviceId)
+          .then(() => showToast('Match restored'))
+          .catch(() => showToast('Could not restore match', true));
+        return;
+      }
+      const entry = trashBin.matches.find((m) => m.item.id === matchId);
+      if (!entry) return;
+      const restoredItem = { ...entry.item, deletedAt: null, deletedByUid: null };
+      const nextHistory = [restoredItem, ...history.filter((h) => h.id !== matchId)]
+        .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
+        .slice(0, 300);
+      setHistory(nextHistory);
+      persistHistory(nextHistory);
+      const nextTrash = pruneExpiredTrash({
+        matches: trashBin.matches.filter((m) => m.item.id !== matchId),
+        players: trashBin.players,
+      });
+      setTrashBin(nextTrash);
+      persistTrashBin(nextTrash);
+      SoundFX.tap();
+      showToast('Match restored');
+    },
+    [isClubMode, isClubOwner, activeClubId, deviceId, history, trashBin, showToast]
+  );
+
+  const handleDeleteMatchForever = useCallback(
+    (matchId: string) => {
+      if (isClubMode && !isClubOwner) {
+        showToast('Only the club leader can permanently delete matches', true);
+        return;
+      }
+      if (isClubMode && activeClubId) {
+        deleteClubMatch(activeClubId, matchId)
+          .then(() => showToast('Match permanently deleted'))
+          .catch(() => showToast('Could not permanently delete match', true));
+        return;
+      }
+      const nextTrash = pruneExpiredTrash({
+        matches: trashBin.matches.filter((m) => m.item.id !== matchId),
+        players: trashBin.players,
+      });
+      setTrashBin(nextTrash);
+      persistTrashBin(nextTrash);
+      SoundFX.tap();
+      showToast('Match permanently deleted');
+    },
+    [isClubMode, isClubOwner, activeClubId, trashBin, showToast]
+  );
+
+  const handleRestorePlayer = useCallback(
+    (playerId: string) => {
+      if (isClubMode && !isClubOwner) {
+        showToast('Only the club leader can restore players', true);
+        return;
+      }
+      if (isClubMode && activeClubId) {
+        restoreClubPlayer(activeClubId, playerId, deviceId)
+          .then(() => showToast('Player restored'))
+          .catch(() => showToast('Could not restore player', true));
+        return;
+      }
+      const entry = trashBin.players.find((p) => p.player.id === playerId);
+      if (!entry) return;
+      const nextPlayers = [...players.filter((p) => p.id !== playerId), ensurePlayerSchema(entry.player)];
+      setPlayers(nextPlayers);
+      persistPlayers(nextPlayers);
+      const nextTrash = pruneExpiredTrash({
+        matches: trashBin.matches,
+        players: trashBin.players.filter((p) => p.player.id !== playerId),
+      });
+      setTrashBin(nextTrash);
+      persistTrashBin(nextTrash);
+      SoundFX.tap();
+      showToast(`${entry.player.name} restored`);
+    },
+    [isClubMode, isClubOwner, activeClubId, deviceId, players, trashBin, showToast]
+  );
+
+  const handleDeletePlayerForever = useCallback(
+    (playerId: string) => {
+      if (isClubMode && !isClubOwner) {
+        showToast('Only the club leader can permanently delete players', true);
+        return;
+      }
+      if (isClubMode && activeClubId) {
+        deleteClubPlayer(activeClubId, playerId)
+          .then(() => showToast('Player permanently deleted'))
+          .catch(() => showToast('Could not permanently delete player', true));
+        return;
+      }
+      const nextTrash = pruneExpiredTrash({
+        matches: trashBin.matches,
+        players: trashBin.players.filter((p) => p.player.id !== playerId),
+      });
+      setTrashBin(nextTrash);
+      persistTrashBin(nextTrash);
+      SoundFX.tap();
+      showToast('Player permanently deleted');
+    },
+    [isClubMode, isClubOwner, activeClubId, trashBin, showToast]
+  );
+
+  const handleEmptyTrash = useCallback(() => {
+    if (isClubMode && !isClubOwner) {
+      showToast('Only the club leader can empty Recently Deleted', true);
+      return;
+    }
+    if (isClubMode && activeClubId) {
+      const mDeletes = trashedMatches.map((m) => deleteClubMatch(activeClubId, m.item.id));
+      const pDeletes = trashedPlayers.map((p) => deleteClubPlayer(activeClubId, p.player.id));
+      Promise.allSettled([...mDeletes, ...pDeletes]).then(() =>
+        showToast('Recently Deleted emptied')
+      );
+      return;
+    }
+    const empty: TrashBin = { matches: [], players: [] };
+    setTrashBin(empty);
+    persistTrashBin(empty);
+    SoundFX.tap();
+    showToast('Recently Deleted emptied');
+  }, [isClubMode, isClubOwner, activeClubId, trashedMatches, trashedPlayers, showToast]);
 
   const handleSavePastCamden = useCallback(
     (item: MatchHistoryItem) => {
@@ -3686,7 +3896,17 @@ export default function App() {
   );
 
   const handleUpdateMatch = useCallback(
-    (original: MatchHistoryItem, updated: MatchHistoryItem) => {
+    (original: MatchHistoryItem, updatedRaw: MatchHistoryItem) => {
+      if (isClubMode && !isClubOwner) {
+        showToast('Only the club leader can edit matches', true);
+        return;
+      }
+      const updated: MatchHistoryItem = {
+        ...updatedRaw,
+        editedAt: Date.now(),
+        editCount: (original.editCount || 0) + 1,
+        ...(isClubMode ? { editedByUid: deviceId } : {}),
+      };
       if (isClubMode && activeClubId) {
         updateClubMatch(activeClubId, updated)
           .then(() => showToast('Match updated for club'))
@@ -3822,7 +4042,7 @@ export default function App() {
       SoundFX.tap();
       showToast('Match updated');
     },
-    [isClubMode, activeClubId, history, players, showToast]
+    [isClubMode, isClubOwner, activeClubId, deviceId, history, players, showToast]
   );
 
   const handleOpenChampionshipHall = useCallback(() => {
@@ -3837,13 +4057,13 @@ export default function App() {
   }, []);
 
   const canEditHistoryMatch = useCallback(
-    (_item: MatchHistoryItem) => true,
-    []
+    (_item: MatchHistoryItem) => !isClubMode || isClubOwner,
+    [isClubMode, isClubOwner]
   );
 
   const canDeleteHistoryMatch = useCallback(
-    (_item: MatchHistoryItem) => true,
-    []
+    (_item: MatchHistoryItem) => !isClubMode || isClubOwner,
+    [isClubMode, isClubOwner]
   );
 
   // Shared Club Sync modal handlers (account-free)
@@ -4257,12 +4477,33 @@ export default function App() {
   }, [activePractice, activePlayers]);
 
   const practiceHeaderTitle = activePractice
-    ? activePractice.config.kind === 'checkout'
-      ? 'Checkout Practice'
-      : activePractice.config.kind === 'doubles_clock'
-        ? 'Doubles Clock'
-        : 'Scoring Drill'
+    ? activePractice.config.kind === 'daily_practice'
+      ? 'Daily Practice'
+      : activePractice.config.kind === 'daily_combine'
+        ? 'JDC Benchmark Test'
+        : activePractice.config.kind === 'checkout'
+          ? 'Checkout Practice'
+          : activePractice.config.kind === 'doubles_clock'
+            ? 'Doubles Clock'
+            : 'Scoring Drill'
     : '';
+
+  const handleOpenDailyTrends = (
+    targetPlayerId?: string,
+    mode: ActivePracticeConfig['kind'] = 'daily_practice'
+  ) => {
+    setActivePractice(null);
+    livePracticeDraftRef.current = null;
+    setHasLivePracticeProgress(false);
+    setPracticeSwitchOpen(false);
+    persistActivePracticeDraft(null);
+    setPracticeTrendsFocus({
+      token: Date.now(),
+      mode,
+      playerId: targetPlayerId,
+    });
+    setActiveTab('stats');
+  };
 
   const isLowPower = Boolean(settings.lowPowerMode);
 
@@ -4548,11 +4789,12 @@ export default function App() {
                     player={activePracticePlayer}
                     initialSave={activePractice.initialSave}
                     onTriggerBurst={triggerBurst}
-                    onCompleteSession={(record, bestPatch) => {
+                    onCompleteSession={(record, bestPatch, extraSessions) => {
                       livePracticeDraftRef.current = null;
                       setHasLivePracticeProgress(false);
                       setPracticeSwitchOpen(false);
                       persistActivePracticeDraft(null);
+                      const extras = extraSessions ?? [];
                       const prevStore = practiceStoreRef.current;
                       const clubId =
                         isClubModeRef.current && activeClubIdRef.current
@@ -4560,30 +4802,37 @@ export default function App() {
                           : null;
                       const rollbackRecord: NonNullable<typeof lastPracticeRollbackRef.current> = {
                         sessionId: record.id,
+                        extraSessionIds: extras.map((e) => e.record.id),
                         prevStore,
                         clubId,
                         uploadPromise: null,
                         cancelled: false,
                       };
+                      const applyLocal = (prev: PracticeStore): PracticeStore => {
+                        let next = recordPracticeSession(prev, record, bestPatch, activePractice.saveId);
+                        for (const extra of extras) {
+                          next = recordPracticeSession(next, extra.record, extra.bestPatch);
+                        }
+                        return next;
+                      };
                       if (clubId) {
                         setPracticeStore((prev) =>
                           deleteSavedPracticeFromStore(prev, activePractice.saveId)
                         );
-                        rollbackRecord.uploadPromise = uploadClubPracticeSession(
-                          clubId,
-                          deviceIdRef.current,
-                          record
-                        ).catch(() => {
-                          if (rollbackRecord.cancelled) return;
-                          showToast('Could not sync practice to club — saved locally', true);
-                          setPracticeStore((prev) =>
-                            recordPracticeSession(prev, record, bestPatch, activePractice.saveId)
-                          );
-                        });
+                        rollbackRecord.uploadPromise = Promise.all([
+                          uploadClubPracticeSession(clubId, deviceIdRef.current, record),
+                          ...extras.map((extra) =>
+                            uploadClubPracticeSession(clubId, deviceIdRef.current, extra.record)
+                          ),
+                        ])
+                          .then(() => undefined)
+                          .catch(() => {
+                            if (rollbackRecord.cancelled) return;
+                            showToast('Could not sync practice to club — saved locally', true);
+                            setPracticeStore(applyLocal);
+                          });
                       } else {
-                        setPracticeStore((prev) =>
-                          recordPracticeSession(prev, record, bestPatch, activePractice.saveId)
-                        );
+                        setPracticeStore(applyLocal);
                       }
                       lastPracticeRollbackRef.current = rollbackRecord;
                     }}
@@ -4592,10 +4841,13 @@ export default function App() {
                       lastPracticeRollbackRef.current = null;
                       if (!rollback || rollback.sessionId !== sessionId) return;
                       rollback.cancelled = true;
+                      const allIds = [sessionId, ...rollback.extraSessionIds];
                       if (rollback.clubId) {
                         const clubId = rollback.clubId;
                         const removeRemote = () => {
-                          deleteClubPracticeSession(clubId, sessionId).catch(() => {
+                          Promise.all(
+                            allIds.map((id) => deleteClubPracticeSession(clubId, id))
+                          ).catch(() => {
                             showToast('Could not remove practice from club sync', true);
                           });
                         };
@@ -4604,15 +4856,23 @@ export default function App() {
                         } else {
                           removeRemote();
                         }
-                        setPracticeStore((prev) =>
-                          deletePracticeSessionFromStore(prev, sessionId)
-                        );
+                        setPracticeStore((prev) => {
+                          let next = prev;
+                          for (const id of allIds) {
+                            next = deletePracticeSessionFromStore(next, id);
+                          }
+                          return next;
+                        });
                       } else {
                         setPracticeStore(rollback.prevStore);
                       }
                       showToast('Last dart undone — back in drill');
                     }}
                     onStateChange={handlePracticeStateChange}
+                    onOpenDailyTrends={(pid, mode) => {
+                      lastPracticeRollbackRef.current = null;
+                      handleOpenDailyTrends(pid, mode);
+                    }}
                     onExit={() => {
                       lastPracticeRollbackRef.current = null;
                       livePracticeDraftRef.current = null;
@@ -4683,6 +4943,7 @@ export default function App() {
                         setHistoryScope('practice');
                         setActiveTab('history');
                       }}
+                      onOpenDailyTrends={(pid, mode) => handleOpenDailyTrends(pid, mode)}
                       onUpdateSetup={(patch) => setSetup((prev) => ({ ...prev, ...patch }))}
                       onTogglePlayer={handleToggleSelectPlayer}
                       onMovePlayer={handleMovePlayer}
@@ -4722,6 +4983,9 @@ export default function App() {
                       onAddPlayer={openNewPlayerModal}
                       onEditPlayer={openEditPlayerModal}
                       onDeletePlayer={(p) => setConfirmDeletePlayer(p)}
+                      canDeletePlayer={!isClubMode || isClubOwner}
+                      deletedCount={trashedPlayers.length}
+                      onOpenTrash={() => setTrashModalState({ open: true, scope: 'players' })}
                       onMovePlayer={handleMoveRosterPlayer}
                       onUpdatePreferredDouble={handleUpdatePlayerPreferredDouble}
                       onClearPlayerHeatmap={handleClearPlayerHeatmap}
@@ -4736,6 +5000,7 @@ export default function App() {
                       practiceBestsByPlayer={activePracticeBestsByPlayer}
                       isClubMode={isClubMode}
                       openHallToken={statsOpenHallToken}
+                      practiceTrendsFocus={practiceTrendsFocus}
                       onLogPastCamden={() => setLogPastCamdenOpen(true)}
                       canEditMatch={canEditHistoryMatch}
                       onEditMatch={handleUpdateMatch}
@@ -4760,6 +5025,8 @@ export default function App() {
                       onEditMatch={handleUpdateMatch}
                       canDeleteMatch={canDeleteHistoryMatch}
                       onDeleteMatch={handleDeleteMatch}
+                      deletedCount={trashedMatches.length + trashedPlayers.length}
+                      onOpenTrash={() => setTrashModalState({ open: true, scope: 'matches' })}
                       onClearHistory={() => setConfirmClearHistory(true)}
                       onOpenChampionshipHall={handleOpenChampionshipHall}
                       onOpenLogPastCamden={() => setLogPastCamdenOpen(true)}
@@ -5039,7 +5306,7 @@ export default function App() {
       <Modal
         open={Boolean(victory)}
         onClose={() => {
-          SoundFX.stopVictorySong();
+          SoundFX.fadeOutVictorySong(1400);
           lastFinishRollbackRef.current = null;
           setVictory(null);
           setMatch(null);
@@ -5236,7 +5503,7 @@ export default function App() {
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   onClick={() => {
-                    SoundFX.stopVictorySong();
+                    SoundFX.fadeOutVictorySong(1400);
                     lastFinishRollbackRef.current = null;
                     setVictory(null);
                     setMatch(null);
@@ -5256,7 +5523,7 @@ export default function App() {
         open={Boolean(confirmDeletePlayer)}
         onClose={() => setConfirmDeletePlayer(null)}
         title={confirmDeletePlayer ? `Delete ${confirmDeletePlayer.name}?` : undefined}
-        subtitle="Their profile and career stats will be removed from this device."
+        subtitle="They'll be moved to Recently Deleted for 30 days before expiring."
       >
         <div className="flex gap-2.5">
           <button
@@ -5281,7 +5548,7 @@ export default function App() {
         open={confirmClearHistory}
         onClose={() => setConfirmClearHistory(false)}
         title="Clear Match History?"
-        subtitle="Career stats stay intact, but saved match logs will be cleared."
+        subtitle="Career stats stay intact, and cleared matches move to Recently Deleted for 30 days."
       >
         <div className="flex gap-2.5">
           <button
@@ -5294,10 +5561,18 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              const now = Date.now();
+              const moved = history.map((item) => ({ item, deletedAt: now }));
+              const nextTrash = pruneExpiredTrash({
+                matches: [...moved, ...trashBin.matches],
+                players: trashBin.players,
+              });
+              setTrashBin(nextTrash);
+              persistTrashBin(nextTrash);
               setHistory([]);
               persistHistory([]);
               setConfirmClearHistory(false);
-              showToast('Match history cleared');
+              showToast(`Moved ${moved.length} match${moved.length === 1 ? '' : 'es'} to Recently Deleted (30d)`);
             }}
             className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm min-h-[44px]"
           >
@@ -5305,6 +5580,21 @@ export default function App() {
           </button>
         </div>
       </Modal>
+
+      <RecentlyDeletedModal
+        open={trashModalState.open}
+        initialScope={trashModalState.scope}
+        matches={trashedMatches}
+        players={trashedPlayers}
+        isClubMode={isClubMode}
+        canManage={!isClubMode || isClubOwner}
+        onClose={() => setTrashModalState((prev) => ({ ...prev, open: false }))}
+        onRestoreMatch={handleRestoreMatch}
+        onDeleteMatchForever={handleDeleteMatchForever}
+        onRestorePlayer={handleRestorePlayer}
+        onDeletePlayerForever={handleDeletePlayerForever}
+        onEmptyTrash={handleEmptyTrash}
+      />
 
       {/* Clear Practice History Confirmation */}
       <Modal

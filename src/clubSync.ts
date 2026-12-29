@@ -32,6 +32,8 @@ export interface ClubPlayerDoc {
   color: string;
   preferredDouble: PreferredDouble;
   createdByUid: string;
+  deletedAt?: number | null;
+  deletedByUid?: string | null;
 }
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
@@ -239,6 +241,16 @@ function buildClubMatchEditableFields(item: MatchHistoryItem): Record<string, un
     hasHandicap: Boolean(item.hasHandicap),
   };
 
+  if (typeof item.editedAt === 'number' && Number.isFinite(item.editedAt)) {
+    fields.editedAt = item.editedAt;
+  }
+  if (typeof item.editCount === 'number' && Number.isFinite(item.editCount)) {
+    fields.editCount = Math.max(1, Math.round(item.editCount));
+  }
+  if (typeof item.editedByUid === 'string' && item.editedByUid.trim()) {
+    fields.editedByUid = sanitizeId(item.editedByUid, 128);
+  }
+
   if (item.playerHeatmaps && typeof item.playerHeatmaps === 'object') {
     const hms: Record<string, unknown> = {};
     Object.keys(item.playerHeatmaps)
@@ -372,6 +384,23 @@ function buildClubPracticePayload(session: PracticeSessionRecord, deviceId: stri
       'c100',
       'c60',
       'turnScores',
+      'combineTier',
+      'shanghai1Score',
+      'doublesScore',
+      'shanghai2Score',
+      'doublesHit',
+      'bullHit',
+      'shanghaisHit',
+      'stage1Target',
+      'stage1Points',
+      'stage1Avg3',
+      'stage1Trebles',
+      'stage1TreblePct',
+      'stage2Darts',
+      'stage2FirstHits',
+      'stage3Mode',
+      'stage3Score',
+      'stage3Cleared',
     ];
     for (const key of allowedKeys) {
       const val = d[key];
@@ -701,6 +730,42 @@ export async function updateClubPlayerOrder(
   }
 }
 
+export async function softDeleteClubPlayer(
+  clubId: string,
+  playerId: string,
+  deviceId: string
+): Promise<void> {
+  const pid = sanitizeId(playerId, 80);
+  const path = `clubs/${clubId}/players/${pid}`;
+  try {
+    await updateDoc(doc(db, 'clubs', clubId, 'players', pid), {
+      deletedAt: Date.now(),
+      deletedByUid: sanitizeId(deviceId, 128),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function restoreClubPlayer(
+  clubId: string,
+  playerId: string,
+  deviceId: string
+): Promise<void> {
+  const pid = sanitizeId(playerId, 80);
+  const path = `clubs/${clubId}/players/${pid}`;
+  try {
+    await updateDoc(doc(db, 'clubs', clubId, 'players', pid), {
+      deletedAt: null,
+      deletedByUid: sanitizeId(deviceId, 128),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function uploadClubMatch(
   clubId: string,
   deviceId: string,
@@ -727,6 +792,42 @@ export async function updateClubMatch(
   try {
     await updateDoc(doc(db, 'clubs', clubId, 'matches', mid), {
       ...buildClubMatchEditableFields({ ...matchItem, id: mid }),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function softDeleteClubMatch(
+  clubId: string,
+  matchId: string,
+  deviceId: string
+): Promise<void> {
+  const mid = sanitizeId(matchId, 80);
+  const path = `clubs/${clubId}/matches/${mid}`;
+  try {
+    await updateDoc(doc(db, 'clubs', clubId, 'matches', mid), {
+      deletedAt: Date.now(),
+      deletedByUid: sanitizeId(deviceId, 128),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function restoreClubMatch(
+  clubId: string,
+  matchId: string,
+  deviceId: string
+): Promise<void> {
+  const mid = sanitizeId(matchId, 80);
+  const path = `clubs/${clubId}/matches/${mid}`;
+  try {
+    await updateDoc(doc(db, 'clubs', clubId, 'matches', mid), {
+      deletedAt: null,
+      deletedByUid: sanitizeId(deviceId, 128),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -13,7 +13,7 @@ import {
   matchHasHandicap,
 } from '../engine';
 import type { HeatmapFilterMode, MatchHistoryItem, PlayerProfile } from '../types';
-import type { PlayerPracticeBests, PracticeSessionRecord } from '../practice';
+import type { PlayerPracticeBests, PracticeKind, PracticeSessionRecord } from '../practice';
 import { ChampionshipHall } from './ChampionshipHall';
 import { DartboardHeatmap } from './DartboardHeatmap';
 import { PracticeStatsPanel } from './PracticeStatsPanel';
@@ -27,6 +27,7 @@ interface StatsViewProps {
   practiceBestsByPlayer?: Record<string, PlayerPracticeBests>;
   isClubMode?: boolean;
   openHallToken?: number;
+  practiceTrendsFocus?: { token: number; mode: PracticeKind; playerId?: string } | null;
   onLogPastCamden?: () => void;
   canEditMatch?: (item: MatchHistoryItem) => boolean;
   onEditMatch?: (original: MatchHistoryItem, updated: MatchHistoryItem) => void;
@@ -111,6 +112,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
   practiceBestsByPlayer = {},
   isClubMode = false,
   openHallToken = 0,
+  practiceTrendsFocus = null,
   onLogPastCamden,
   canEditMatch,
   onEditMatch,
@@ -126,6 +128,12 @@ export const StatsView: React.FC<StatsViewProps> = ({
   useEffect(() => {
     if (openHallToken > 0) setViewMode('hall');
   }, [openHallToken]);
+
+  useEffect(() => {
+    if (!practiceTrendsFocus || practiceTrendsFocus.token <= 0) return;
+    setViewMode('trends');
+    setTrendScope('practice');
+  }, [practiceTrendsFocus]);
   const [compareScope, setCompareScope] = useState<'overall' | 'h2h'>('overall');
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [compareAId, setCompareAId] = useState<string>(players[0]?.id || '');
@@ -497,7 +505,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
           {trendScope === 'matches' ? (
             <TrendCharts players={effectivePlayers} history={effectiveHistory} />
           ) : (
-            <PracticeStatsPanel players={players} practiceSessions={practiceSessions} />
+            <PracticeStatsPanel
+              players={players}
+              practiceSessions={practiceSessions}
+              focusRequest={practiceTrendsFocus}
+            />
           )}
         </div>
       ) : viewMode === 'hall' ? (
@@ -519,7 +531,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
           gameFilter={gameFilter}
         />
       ) : viewMode === 'breakdown' && gameFilter === 'practice' ? (
-        <PracticeStatsPanel players={players} practiceSessions={practiceSessions} />
+        <PracticeStatsPanel
+          players={players}
+          practiceSessions={practiceSessions}
+          focusRequest={practiceTrendsFocus}
+        />
       ) : viewMode === 'breakdown' ? (
         <div className="space-y-4">
           {/* Player Filter Strip */}

@@ -18,6 +18,9 @@ interface PlayersViewProps {
   onAddPlayer: () => void;
   onEditPlayer: (player: PlayerProfile) => void;
   onDeletePlayer: (player: PlayerProfile) => void;
+  canDeletePlayer?: boolean;
+  deletedCount?: number;
+  onOpenTrash?: () => void;
   onMovePlayer?: (playerId: string, dir: -1 | 1) => void;
   onUpdatePreferredDouble: (playerId: string, pref: PreferredDouble) => void;
   onClearPlayerHeatmap: (playerId: string, mode: HeatmapFilterMode) => void;
@@ -34,6 +37,9 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
   onAddPlayer,
   onEditPlayer,
   onDeletePlayer,
+  canDeletePlayer = true,
+  deletedCount = 0,
+  onOpenTrash,
   onMovePlayer,
   onUpdatePreferredDouble,
   onClearPlayerHeatmap,
@@ -57,15 +63,29 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
             {players.length > 1 && onMovePlayer ? ' · order applies app-wide' : ''}
           </p>
         </div>
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.94 }}
-          onClick={onAddPlayer}
-          className="px-4 py-2.5 rounded-xl accent-btn font-bold text-xs inline-flex items-center gap-1.5 min-h-[42px]"
-        >
-          <Plus className="w-4 h-4" />
-          Add Player
-        </motion.button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenTrash && deletedCount > 0 && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              onClick={onOpenTrash}
+              aria-label="Open recently deleted players"
+              className="px-3 py-2.5 rounded-xl bg-amber-950/35 border border-amber-500/40 text-amber-200 font-bold text-xs inline-flex items-center gap-1.5 min-h-[42px]"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Bin ({deletedCount})
+            </motion.button>
+          )}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.94 }}
+            onClick={onAddPlayer}
+            className="px-4 py-2.5 rounded-xl accent-btn font-bold text-xs inline-flex items-center gap-1.5 min-h-[42px]"
+          >
+            <Plus className="w-4 h-4" />
+            Add Player
+          </motion.button>
+        </div>
       </div>
 
       <div className="space-y-3">
@@ -212,7 +232,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
                 >
                   <Pencil className="w-4 h-4" />
                 </motion.button>
-                {players.length > 1 && (
+                {players.length > 1 && canDeletePlayer && (
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.92 }}

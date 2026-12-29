@@ -249,12 +249,32 @@ export interface MatchHistoryItem {
   date: string;
   hasCpu?: boolean;
   hasHandicap?: boolean;
+  editedAt?: number;
+  editCount?: number;
+  editedByUid?: string;
+  deletedAt?: number | null;
+  deletedByUid?: string | null;
   camdenClassic?: boolean;
   camdenYear?: number;
   camdenBull25Allowed?: boolean;
   isManualEntry?: boolean;
   turnHistory?: TurnLogEntry[];
   legHistory?: X01LegRecord[];
+}
+
+export interface TrashedMatchItem {
+  item: MatchHistoryItem;
+  deletedAt: number;
+}
+
+export interface TrashedPlayerItem {
+  player: PlayerProfile;
+  deletedAt: number;
+}
+
+export interface TrashBin {
+  matches: TrashedMatchItem[];
+  players: TrashedPlayerItem[];
 }
 
 export interface SavedGameEntry {

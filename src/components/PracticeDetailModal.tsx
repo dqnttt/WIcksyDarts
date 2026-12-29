@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Check, RefreshCw, Trash2 } from 'lucide-react';
-import { getPlayerColorPalette, type PracticeSessionRecord } from '../practice';
+import {
+  getDailyCombineTier,
+  getPlayerColorPalette,
+  type PracticeSessionRecord,
+} from '../practice';
 import type { PlayerProfile } from '../types';
 import { DartboardHeatmap } from './DartboardHeatmap';
 import { Modal } from './Modal';
@@ -264,6 +268,205 @@ export const PracticeDetailModal: React.FC<PracticeDetailModalProps> = ({
             )}
           </div>
         )}
+
+        {/* DAILY PRACTICE 3-STAGE BREAKDOWN */}
+        {session.kind === 'daily_practice' && d && (
+          <div className="space-y-3">
+            <div className="surface-inset rounded-2xl p-3.5 grid grid-cols-3 gap-2 text-center tabular-nums">
+              <div>
+                <div className="text-[10px] text-zinc-400">Power {d.stage1Target ?? 20}</div>
+                <div className="font-mono-stat text-base font-black accent-text mt-0.5">
+                  {typeof d.stage1Avg3 === 'number' ? d.stage1Avg3.toFixed(1) : '—'}
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  {d.stage1Points ?? 0} pts · {d.stage1TreblePct ?? 0}% T
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-zinc-400">Doubles Clock</div>
+                <div className="font-mono-stat text-base font-black text-sky-300 mt-0.5">
+                  {d.stage2Darts ?? 0}d
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  {d.stage2FirstHits ?? 0} 1-dart hits
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-zinc-400">Checkout Ladder</div>
+                <div className="font-mono-stat text-base font-black text-amber-300 mt-0.5">
+                  {d.stage3Score ?? 0}/30
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  {d.stage3Cleared ?? 0}/10 outs
+                </div>
+              </div>
+            </div>
+
+            {d.completedTargets && d.completedTargets.length > 0 && (
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span className="font-semibold">Stage 3 · Checkouts</span>
+                  <span>{d.stage3Mode === 'random' ? 'Random 41–100' : 'Standard 10'}</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {d.completedTargets.map((row, idx) => (
+                    <div
+                      key={`${row.target}_${idx}`}
+                      className={`rounded-lg border p-1.5 text-center tabular-nums ${
+                        row.points === 3
+                          ? 'bg-amber-950/50 border-amber-400/55'
+                          : row.points === 2
+                            ? 'accent-soft border-current/35'
+                            : 'bg-[#121216] border-white/[0.06] text-zinc-500'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold text-white">{row.target}</div>
+                      <div
+                        className={`font-mono-stat text-[11px] font-black ${
+                          row.points === 3
+                            ? 'text-amber-300'
+                            : row.points === 2
+                              ? 'accent-text'
+                              : 'text-rose-400'
+                        }`}
+                      >
+                        {row.points ? `+${row.points}` : '0'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {d.perTarget && d.perTarget.length > 0 && (
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span className="font-semibold">Stage 2 · Doubles Clock</span>
+                  <span>{d.includeBull ? 'D1–D20 + Bull' : 'D1–D20'}</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {d.perTarget.map((row) => (
+                    <div
+                      key={row.token}
+                      className={`rounded-xl border p-1.5 text-center tabular-nums ${
+                        row.darts === 1
+                          ? 'bg-amber-950/50 border-amber-400/55'
+                          : row.darts <= 3
+                            ? 'accent-soft border-current/25'
+                            : 'bg-[#121216] border-white/[0.07]'
+                      }`}
+                    >
+                      <div className="text-[10px] font-bold text-white">{row.token}</div>
+                      <div className="font-mono-stat text-xs font-black text-zinc-200">
+                        {row.darts}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* JDC BENCHMARK TEST BREAKDOWN */}
+        {session.kind === 'daily_combine' && d && (() => {
+          const tier = getDailyCombineTier(d.totalPoints ?? 0);
+          return (
+            <div className="space-y-3">
+              <div className="surface-inset rounded-2xl p-3.5 grid grid-cols-3 gap-2.5 text-center tabular-nums">
+                <div>
+                  <div className="text-[10px] text-zinc-400">Tier</div>
+                  <div className={`font-mono-stat text-base font-black mt-0.5 ${tier.textClass}`}>
+                    {d.combineTier ?? tier.id}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-zinc-400">Doubles Hit</div>
+                  <div className="font-mono-stat text-base font-bold text-amber-300 mt-0.5">
+                    {d.doublesHit ?? 0}/21
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-zinc-400">Shanghais</div>
+                  <div className="font-mono-stat text-base font-bold accent-text mt-0.5">
+                    {d.shanghaisHit ?? 0}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-zinc-400">S1 (10–15)</div>
+                  <div className="font-mono-stat text-base font-bold text-white mt-0.5">
+                    {d.shanghai1Score ?? 0}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-zinc-400">Doubles Pts</div>
+                  <div className="font-mono-stat text-base font-bold text-white mt-0.5">
+                    {d.doublesScore ?? 0}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-zinc-400">S2 (15–20)</div>
+                  <div className="font-mono-stat text-base font-bold text-white mt-0.5">
+                    {d.shanghai2Score ?? 0}
+                  </div>
+                </div>
+              </div>
+
+              {d.perTarget && d.perTarget.length > 0 && (
+                <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span className="font-semibold">Stage 2 · Doubles + Bull</span>
+                    <span className="font-mono-stat">Bull {d.bullHit ? 'HIT' : 'Miss'}</span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1">
+                    {d.perTarget.map((row) => (
+                      <div
+                        key={row.token}
+                        className={`rounded-lg border py-1.5 text-center text-[10px] font-bold tabular-nums ${
+                          row.hits > 0
+                            ? row.token === 'BULL'
+                              ? 'bg-amber-950/60 border-amber-400/60 text-amber-300'
+                              : 'accent-soft border-current/40 accent-text'
+                            : 'bg-[#121216] border-white/[0.06] text-zinc-500'
+                        }`}
+                      >
+                        {row.token === 'BULL' ? 'B' : row.token}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {d.turnScores && d.turnScores.length > 0 && (
+                <div className="surface-inset rounded-2xl p-3.5 space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Shanghai Visit Scores
+                  </div>
+                  <div className="grid grid-cols-6 gap-1 text-center tabular-nums">
+                    {d.turnScores.map((pts, idx) => {
+                      const targetNum = idx < 6 ? 10 + idx : 15 + (idx - 6);
+                      return (
+                        <div
+                          key={idx}
+                          className={`rounded-lg border py-1 text-[10px] ${
+                            pts >= 100
+                              ? 'bg-amber-950/45 border-amber-400/45 text-amber-300'
+                              : pts > 0
+                                ? 'bg-[#121216] border-white/[0.08] text-zinc-200'
+                                : 'bg-[#121216] border-white/[0.04] text-zinc-500'
+                          }`}
+                        >
+                          <div className="font-bold opacity-75">{targetNum}</div>
+                          <div className="font-mono-stat font-black">{pts}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* DOUBLES AROUND THE CLOCK BREAKDOWN */}
         {session.kind === 'doubles_clock' && d && d.perTarget && d.perTarget.length > 0 && (

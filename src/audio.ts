@@ -109,6 +109,8 @@ class SoundEngine {
   private unlockBound = false;
   private victoryAudio: HTMLAudioElement | null = null;
   private victorySource: AudioBufferSourceNode | null = null;
+  private victoryGain: GainNode | null = null;
+  private victoryFadeTimer: number | null = null;
   private victoryBuffer: AudioBuffer | null = null;
   private victoryLoadPromise: Promise<AudioBuffer | null> | null = null;
   private victoryPlayToken = 0;
@@ -475,8 +477,17 @@ class SoundEngine {
     return this.victoryLoadPromise;
   }
 
+  private clearVictoryFadeTimer(): void {
+    if (this.victoryFadeTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.victoryFadeTimer);
+      window.clearInterval(this.victoryFadeTimer);
+      this.victoryFadeTimer = null;
+    }
+  }
+
   stopVictorySong(): void {
     this.victoryPlayToken += 1;
+    this.clearVictoryFadeTimer();
     if (this.victorySource) {
       try {
         this.victorySource.onended = null;
@@ -487,6 +498,14 @@ class SoundEngine {
       }
       this.victorySource = null;
     }
+    if (this.victoryGain) {
+      try {
+        this.victoryGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.victoryGain = null;
+    }
     if (this.victoryAudio) {
       try {
         this.victoryAudio.pause();
@@ -496,6 +515,65 @@ class SoundEngine {
       }
       this.victoryAudio = null;
     }
+  }
+
+  fadeOutVictorySong(durationMs = 1500): void {
+    if (!this.victorySource && !this.victoryAudio) {
+      this.stopVictorySong();
+      return;
+    }
+    this.victoryPlayToken += 1;
+    this.clearVictoryFadeTimer();
+    const token = this.victoryPlayToken;
+    const safeDuration = Math.max(250, durationMs);
+
+    if (this.victorySource && this.victoryGain) {
+      try {
+        const ctx = this.ctx;
+        if (ctx) {
+          const now = ctx.currentTime;
+          const gainParam = this.victoryGain.gain;
+          const current = Math.max(0.001, gainParam.value);
+          gainParam.cancelScheduledValues(now);
+          gainParam.setValueAtTime(current, now);
+          gainParam.exponentialRampToValueAtTime(0.001, now + safeDuration / 1000);
+          if (typeof window !== 'undefined') {
+            this.victoryFadeTimer = window.setTimeout(() => {
+              if (this.victoryPlayToken === token) {
+                this.stopVictorySong();
+              }
+            }, safeDuration + 60);
+          }
+          return;
+        }
+      } catch {
+        // fall through to immediate stop
+      }
+    }
+
+    if (this.victoryAudio && typeof window !== 'undefined') {
+      const audio = this.victoryAudio;
+      const startVol = Math.max(0, Math.min(1, audio.volume || 1));
+      const startTime = Date.now();
+      this.victoryFadeTimer = window.setInterval(() => {
+        if (this.victoryPlayToken !== token || this.victoryAudio !== audio) {
+          this.clearVictoryFadeTimer();
+          return;
+        }
+        const progress = Math.min(1, (Date.now() - startTime) / safeDuration);
+        try {
+          audio.volume = Math.max(0, startVol * Math.pow(1 - progress, 1.8));
+        } catch {
+          // ignore
+        }
+        if (progress >= 1) {
+          this.stopVictorySong();
+        }
+      }, 40);
+      return;
+    }
+
+    this.stopVictorySong();
   }
 
   playVictorySong(): void {
@@ -510,11 +588,23 @@ class SoundEngine {
         const startBuf = () => {
           if (token !== this.victoryPlayToken || !this.enabled || !this.victoryMusicEnabled) return;
           const src = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          gain.gain.setValueAtTime(1.0, ctx.currentTime);
           src.buffer = this.victoryBuffer;
-          src.connect(ctx.destination);
+          src.connect(gain);
+          gain.connect(ctx.destination);
           this.victorySource = src;
+          this.victoryGain = gain;
           src.onended = () => {
-            if (this.victorySource === src) this.victorySource = null;
+            if (this.victorySource === src) {
+              this.victorySource = null;
+              try {
+                gain.disconnect();
+              } catch {
+                // ignore
+              }
+              if (this.victoryGain === gain) this.victoryGain = null;
+            }
           };
           src.start(0);
         };
@@ -548,11 +638,23 @@ class SoundEngine {
               const ctx = this.ensureContext();
               if (!ctx) return;
               const src = ctx.createBufferSource();
+              const gain = ctx.createGain();
+              gain.gain.setValueAtTime(1.0, ctx.currentTime);
               src.buffer = buf;
-              src.connect(ctx.destination);
+              src.connect(gain);
+              gain.connect(ctx.destination);
               this.victorySource = src;
+              this.victoryGain = gain;
               src.onended = () => {
-                if (this.victorySource === src) this.victorySource = null;
+                if (this.victorySource === src) {
+                  this.victorySource = null;
+                  try {
+                    gain.disconnect();
+                  } catch {
+                    // ignore
+                  }
+                  if (this.victoryGain === gain) this.victoryGain = null;
+                }
               };
               src.start(0);
             } catch {

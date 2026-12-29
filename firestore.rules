@@ -36,6 +36,13 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/clubs/$(clubId));
     }
 
+    function isClubLeaderUid(clubId, uid) {
+      return uid is string &&
+        isValidId(uid) &&
+        clubExists(clubId) &&
+        get(/databases/$(database)/documents/clubs/$(clubId)).data.ownerUid == uid;
+    }
+
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['uid', 'displayName', 'activeClubId', 'createdAt', 'updatedAt']) &&
@@ -76,12 +83,14 @@ service cloud.firestore {
 
     function isValidClubPlayer(data) {
       return data.keys().hasAll(['id', 'name', 'color', 'preferredDouble', 'createdByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'color', 'preferredDouble', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'color', 'preferredDouble', 'createdByUid', 'deletedAt', 'deletedByUid', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_-]+$') &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
         data.color is string && data.color.size() >= 4 && data.color.size() <= 20 &&
         data.preferredDouble is string && data.preferredDouble.size() >= 2 && data.preferredDouble.size() <= 10 &&
         data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_-]+$') &&
+        (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is number) &&
+        (!('deletedByUid' in data) || data.deletedByUid == null || (data.deletedByUid is string && data.deletedByUid.size() >= 1 && data.deletedByUid.size() <= 128 && data.deletedByUid.matches('^[a-zA-Z0-9_-]+$'))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -97,7 +106,10 @@ service cloud.firestore {
           'winnerId', 'winnerName', 'participantIds', 'scoreboard',
           'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
           'turnHistory', 'legHistory',
-          'summary', 'date', 'hasCpu', 'hasHandicap', 'recordedByUid', 'createdAt', 'updatedAt'
+          'summary', 'date', 'hasCpu', 'hasHandicap',
+          'editedAt', 'editCount', 'editedByUid',
+          'deletedAt', 'deletedByUid',
+          'recordedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_-]+$') &&
         data.timestamp is number &&
@@ -118,6 +130,11 @@ service cloud.firestore {
         data.date is string && data.date.size() >= 1 && data.date.size() <= 60 &&
         (!('hasCpu' in data) || data.hasCpu is bool) &&
         (!('hasHandicap' in data) || data.hasHandicap is bool) &&
+        (!('editedAt' in data) || data.editedAt == null || data.editedAt is number) &&
+        (!('editCount' in data) || data.editCount == null || data.editCount is number) &&
+        (!('editedByUid' in data) || data.editedByUid == null || (data.editedByUid is string && data.editedByUid.size() >= 1 && data.editedByUid.size() <= 128 && data.editedByUid.matches('^[a-zA-Z0-9_-]+$'))) &&
+        (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is number) &&
+        (!('deletedByUid' in data) || data.deletedByUid == null || (data.deletedByUid is string && data.deletedByUid.size() >= 1 && data.deletedByUid.size() <= 128 && data.deletedByUid.matches('^[a-zA-Z0-9_-]+$'))) &&
         data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 && data.recordedByUid.matches('^[a-zA-Z0-9_-]+$') &&
         data.createdAt is timestamp &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -140,7 +157,7 @@ service cloud.firestore {
         data.playerId is string && data.playerId.size() >= 1 && data.playerId.size() <= 80 && data.playerId.matches('^[a-zA-Z0-9_-]+$') &&
         data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 40 &&
         data.playerColor is string && data.playerColor.size() >= 4 && data.playerColor.size() <= 20 &&
-        data.kind in ['checkout', 'doubles_clock', 'scoring'] &&
+        data.kind in ['daily_practice', 'daily_combine', 'checkout', 'doubles_clock', 'scoring'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
         data.primaryMetric is string && data.primaryMetric.size() >= 1 && data.primaryMetric.size() <= 40 &&
         data.secondaryMetric is string && data.secondaryMetric.size() <= 120 &&
@@ -256,8 +273,14 @@ service cloud.firestore {
           incoming().createdByUid == existing().createdByUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'preferredDouble', 'updatedAt']) &&
-          clubExists(clubId);
+          clubExists(clubId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'preferredDouble', 'updatedAt']) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'deletedByUid', 'updatedAt']) &&
+              isClubLeaderUid(clubId, incoming().deletedByUid)
+            )
+          );
         allow delete: if isValidClubCode(clubId) &&
           isValidId(playerId) &&
           clubExists(clubId);
@@ -280,14 +303,24 @@ service cloud.firestore {
           incoming().recordedByUid == existing().recordedByUid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'timestamp', 'variant', 'subMode', 'title',
-            'winnerId', 'winnerName', 'participantIds', 'scoreboard',
-            'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
-            'turnHistory', 'legHistory',
-            'summary', 'date', 'hasCpu', 'hasHandicap', 'updatedAt'
-          ]) &&
-          clubExists(clubId);
+          clubExists(clubId) &&
+          (
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'timestamp', 'variant', 'subMode', 'title',
+                'winnerId', 'winnerName', 'participantIds', 'scoreboard',
+                'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
+                'turnHistory', 'legHistory',
+                'summary', 'date', 'hasCpu', 'hasHandicap',
+                'editedAt', 'editCount', 'editedByUid', 'updatedAt'
+              ]) &&
+              isClubLeaderUid(clubId, incoming().editedByUid)
+            ) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'deletedByUid', 'updatedAt']) &&
+              isClubLeaderUid(clubId, incoming().deletedByUid)
+            )
+          );
         allow delete: if isValidClubCode(clubId) &&
           isValidId(matchId) &&
           clubExists(clubId);

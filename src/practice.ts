@@ -4,7 +4,16 @@ import { mergeHitMaps } from './engine';
 import { createEmptyHitMap } from './storage';
 import type { HitMap, PreferredDouble } from './types';
 
-export type PracticeKind = 'checkout' | 'doubles_clock' | 'scoring';
+export type PracticeKind = 'daily_practice' | 'daily_combine' | 'checkout' | 'doubles_clock' | 'scoring';
+export type DailyCombineTierId =
+  | 'White'
+  | 'Purple'
+  | 'Yellow'
+  | 'Green'
+  | 'Blue'
+  | 'Red'
+  | 'Black'
+  | 'Gold';
 export type CheckoutRangeId = '41-100' | '101-170' | 'all' | 'custom' | '121' | 'catch40';
 export type ScoringDrillId =
   | '100at20'
@@ -75,6 +84,25 @@ export interface PracticeSessionDetails {
   c100?: number;
   c60?: number;
   turnScores?: number[];
+  // Daily Combine (JDC 57-dart Benchmark Test) stats
+  combineTier?: DailyCombineTierId;
+  shanghai1Score?: number;
+  doublesScore?: number;
+  shanghai2Score?: number;
+  doublesHit?: number;
+  bullHit?: number;
+  shanghaisHit?: number;
+  // Daily Practice (3-stage routine) stats
+  stage1Target?: 20 | 19;
+  stage1Points?: number;
+  stage1Avg3?: number;
+  stage1Trebles?: number;
+  stage1TreblePct?: number;
+  stage2Darts?: number;
+  stage2FirstHits?: number;
+  stage3Mode?: 'standard' | 'random';
+  stage3Score?: number;
+  stage3Cleared?: number;
 }
 
 export interface PracticeSessionRecord {
@@ -102,6 +130,10 @@ export interface PlayerPracticeBests {
   bestDoublesClockBullDarts: number | null; // D1-D20 + Bull (lower is better)
   bestScoring3DA: Partial<Record<ScoringDrillId, number>>;
   bestScoringAccuracy: Partial<Record<ScoringDrillId, number>>;
+  bestDailyCombineScore: number | null;
+  bestDailyCombineTier: DailyCombineTierId | null;
+  bestDailyPracticeScoring3DA: number | null;
+  bestDailyPracticeCheckoutScore: number | null;
   totalSessions: number;
 }
 
@@ -155,6 +187,60 @@ export interface ScoringDrillSnapshot {
   finished: boolean;
 }
 
+export interface DailyCombineDartLog {
+  base: number;
+  mult: 0 | 1 | 2 | 3;
+  points: number;
+}
+
+export interface DailyCombineSnapshot {
+  dartsThrown: number; // 0..57
+  shanghai1Score: number;
+  doublesScore: number;
+  shanghai2Score: number;
+  totalScore: number;
+  doublesHit: number;
+  bullHit: number;
+  shanghaisHit: number;
+  visitMults: Array<0 | 1 | 2 | 3>; // resets every 3 darts in Shanghai blocks
+  perTarget: Array<{ token: string; hits: number; darts: number }>; // 21 doubles + bull
+  turnScores: number[]; // 12 Shanghai visit scores
+  lastShanghaiBonusAt: number | null; // dartIndex where bonus fired
+  hitMap: HitMap;
+  finished: boolean;
+}
+
+export interface DailyPracticeSnapshot {
+  stage: 1 | 2 | 3;
+  // Stage 1: Power Scoring (30 darts at 20 or 19)
+  s1Target: 20 | 19;
+  s1DartsThrown: number; // 0..30
+  s1Points: number;
+  s1Trebles: number;
+  s1Doubles: number;
+  s1Singles: number;
+  s1Misses: number;
+  s1VisitDarts: Array<{ mult: 0 | 1 | 2 | 3; points: number }>;
+  s1TurnScores: number[];
+  // Stage 2: Doubles Clock (reuses exact DoublesClockSnapshot)
+  s2IncludeBull: boolean;
+  s2State: DoublesClockSnapshot;
+  // Stage 3: Checkout Ladder (10 targets, 3 darts each)
+  s3Mode: 'standard' | 'random';
+  s3Targets: number[];
+  s3TargetIdx: number; // 0..9
+  s3Remaining: number;
+  s3DartsInAttempt: number; // 0..2
+  s3VisitDarts: Array<{ label: string; score: number }>;
+  s3Score: number; // 0..30
+  s3Cleared: number; // 0..10
+  s3TotalDarts: number;
+  s3CompletedTargets: PracticeCheckoutAttemptLog[];
+  // Shared
+  hitMap: HitMap;
+  finished: boolean;
+}
+
 export interface SavedPracticeEntry {
   id: string;
   label: string;
@@ -170,6 +256,8 @@ export interface SavedPracticeEntry {
   doublesClockInputStyle?: 'quick' | 'dart';
   scoringState?: ScoringDrillSnapshot;
   scoringPadStyle?: 'quick' | 'keypad' | 'board';
+  dailyCombineState?: DailyCombineSnapshot;
+  dailyPracticeState?: DailyPracticeSnapshot;
 }
 
 export interface PracticeStore {
@@ -191,12 +279,23 @@ export interface ActivePracticeConfig {
   scoringDrill: ScoringDrillId;
   scoringCustomTarget?: number; // 1–20 or 25 (Bull)
   scoringCustomDarts?: 51 | 99;
+  // Daily Practice Mode (3-stage routine)
+  dailyPracticeTarget?: 20 | 19;
+  dailyPracticeIncludeBull?: boolean;
+  dailyPracticeCheckoutMode?: 'standard' | 'random';
 }
 
 export const PRACTICE_STORAGE_KEY = 'wicksy_practice_v1';
 export const ACTIVE_PRACTICE_STORAGE_KEY = 'wicksy_active_practice_v1';
 
 export function getPracticeConfigLabel(config: ActivePracticeConfig): string {
+  if (config.kind === 'daily_practice') {
+    const t = config.dailyPracticeTarget === 19 ? 19 : 20;
+    return `Daily Practice (Power ${t})`;
+  }
+  if (config.kind === 'daily_combine') {
+    return 'JDC Benchmark Test';
+  }
   if (config.kind === 'checkout') {
     if (config.checkoutRange === '121') return '121 Checkout Ladder';
     if (config.checkoutRange === 'catch40') return 'Catch 40 (61–100)';
@@ -208,6 +307,354 @@ export function getPracticeConfigLabel(config: ActivePracticeConfig): string {
     return config.doublesClockIncludeBull ? 'Doubles Clock (D1–D20 + Bull)' : 'Doubles Clock (D1–D20)';
   }
   return resolveScoringDrillPreset(config).label;
+}
+
+export interface DailyCombineTierMeta {
+  id: DailyCombineTierId;
+  min: number;
+  max: number | null;
+  hex: string;
+  bgClass: string;
+  textClass: string;
+  borderClass: string;
+}
+
+export const DAILY_COMBINE_TOTAL_DARTS = 57;
+export const DAILY_COMBINE_MAX_SCORE = 3380;
+
+export const DAILY_COMBINE_TIERS: DailyCombineTierMeta[] = [
+  { id: 'White', min: 0, max: 149, hex: '#e4e4e7', bgClass: 'bg-zinc-200/15', textClass: 'text-zinc-100', borderClass: 'border-zinc-300/40' },
+  { id: 'Purple', min: 150, max: 299, hex: '#c084fc', bgClass: 'bg-purple-500/15', textClass: 'text-purple-300', borderClass: 'border-purple-400/45' },
+  { id: 'Yellow', min: 300, max: 449, hex: '#facc15', bgClass: 'bg-yellow-500/15', textClass: 'text-yellow-300', borderClass: 'border-yellow-400/45' },
+  { id: 'Green', min: 450, max: 599, hex: '#34d399', bgClass: 'bg-emerald-500/15', textClass: 'text-emerald-300', borderClass: 'border-emerald-400/45' },
+  { id: 'Blue', min: 600, max: 699, hex: '#38bdf8', bgClass: 'bg-sky-500/15', textClass: 'text-sky-300', borderClass: 'border-sky-400/45' },
+  { id: 'Red', min: 700, max: 849, hex: '#fb7185', bgClass: 'bg-rose-500/15', textClass: 'text-rose-300', borderClass: 'border-rose-400/45' },
+  { id: 'Black', min: 850, max: 1249, hex: '#a1a1aa', bgClass: 'bg-zinc-900', textClass: 'text-white', borderClass: 'border-zinc-400/60' },
+  { id: 'Gold', min: 1250, max: null, hex: '#fbbf24', bgClass: 'bg-amber-400/20', textClass: 'text-amber-300', borderClass: 'border-amber-400/60' },
+];
+
+export type DailyCombineDartSpec =
+  | {
+      dartIndex: number;
+      stage: 1 | 3;
+      stageLabel: 'Shanghai 10–15' | 'Shanghai 15–20';
+      targetNumber: number;
+      token: string;
+      visitDart: 1 | 2 | 3;
+      visitIndex: number; // 0..5 within stage
+    }
+  | {
+      dartIndex: number;
+      stage: 2;
+      stageLabel: 'Doubles D1–D20 + Bull';
+      targetNumber: number; // 1..20 or 25
+      token: string; // 'D1'..'D20' | 'BULL'
+      doubleIdx: number; // 0..20
+    };
+
+export const DAILY_COMBINE_TARGETS: DailyCombineDartSpec[] = (() => {
+  const list: DailyCombineDartSpec[] = [];
+  let idx = 0;
+  // Stage 1: Shanghai 10–15 (18 darts)
+  for (let v = 0; v < 6; v++) {
+    const num = 10 + v;
+    for (let d = 1; d <= 3; d++) {
+      list.push({
+        dartIndex: idx++,
+        stage: 1,
+        stageLabel: 'Shanghai 10–15',
+        targetNumber: num,
+        token: String(num),
+        visitDart: d as 1 | 2 | 3,
+        visitIndex: v,
+      });
+    }
+  }
+  // Stage 2: Doubles D1–D20 + Bull (21 darts)
+  for (let i = 0; i < 20; i++) {
+    list.push({
+      dartIndex: idx++,
+      stage: 2,
+      stageLabel: 'Doubles D1–D20 + Bull',
+      targetNumber: i + 1,
+      token: `D${i + 1}`,
+      doubleIdx: i,
+    });
+  }
+  list.push({
+    dartIndex: idx++,
+    stage: 2,
+    stageLabel: 'Doubles D1–D20 + Bull',
+    targetNumber: 25,
+    token: 'BULL',
+    doubleIdx: 20,
+  });
+  // Stage 3: Shanghai 15–20 (18 darts)
+  for (let v = 0; v < 6; v++) {
+    const num = 15 + v;
+    for (let d = 1; d <= 3; d++) {
+      list.push({
+        dartIndex: idx++,
+        stage: 3,
+        stageLabel: 'Shanghai 15–20',
+        targetNumber: num,
+        token: String(num),
+        visitDart: d as 1 | 2 | 3,
+        visitIndex: v,
+      });
+    }
+  }
+  return list;
+})();
+
+export function getDailyCombineTier(score: number): DailyCombineTierMeta {
+  for (let i = DAILY_COMBINE_TIERS.length - 1; i >= 0; i--) {
+    if (score >= DAILY_COMBINE_TIERS[i].min) return DAILY_COMBINE_TIERS[i];
+  }
+  return DAILY_COMBINE_TIERS[0];
+}
+
+export function getNextDailyCombineTier(score: number): {
+  current: DailyCombineTierMeta;
+  next: DailyCombineTierMeta | null;
+  pointsNeeded: number;
+  progressPct: number;
+} {
+  const current = getDailyCombineTier(score);
+  const idx = DAILY_COMBINE_TIERS.findIndex((t) => t.id === current.id);
+  const next = idx < DAILY_COMBINE_TIERS.length - 1 ? DAILY_COMBINE_TIERS[idx + 1] : null;
+  if (!next) {
+    return { current, next: null, pointsNeeded: 0, progressPct: 100 };
+  }
+  const span = Math.max(1, next.min - current.min);
+  const progressPct = Math.max(0, Math.min(100, Math.round(((score - current.min) / span) * 100)));
+  return {
+    current,
+    next,
+    pointsNeeded: Math.max(0, next.min - score),
+    progressPct,
+  };
+}
+
+export function createEmptyDailyCombineSnapshot(): DailyCombineSnapshot {
+  return {
+    dartsThrown: 0,
+    shanghai1Score: 0,
+    doublesScore: 0,
+    shanghai2Score: 0,
+    totalScore: 0,
+    doublesHit: 0,
+    bullHit: 0,
+    shanghaisHit: 0,
+    visitMults: [],
+    perTarget: ALL_DOUBLE_TOKENS.map((token) => ({ token, hits: 0, darts: 0 })),
+    turnScores: [],
+    lastShanghaiBonusAt: null,
+    hitMap: createEmptyHitMap(),
+    finished: false,
+  };
+}
+
+function toLocalDayKey(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getDailyCombineStatus(
+  sessions: PracticeSessionRecord[],
+  playerId: string
+): {
+  doneToday: boolean;
+  todayScore: number | null;
+  todayCount: number;
+  streakDays: number;
+  lastSession: PracticeSessionRecord | null;
+  prevSession: PracticeSessionRecord | null;
+  deltaFromPrev: number | null;
+  totalRuns: number;
+} {
+  const runs = sessions
+    .filter((s) => s.kind === 'daily_combine' && s.playerId === playerId)
+    .sort((a, b) => b.timestamp - a.timestamp);
+
+  const daySet = new Set<string>();
+  const todayKey = toLocalDayKey(Date.now());
+  let todayScore: number | null = null;
+  let todayCount = 0;
+
+  for (const s of runs) {
+    const key = toLocalDayKey(s.timestamp);
+    daySet.add(key);
+    if (key === todayKey) {
+      todayCount += 1;
+      const pts = s.details?.totalPoints;
+      if (typeof pts === 'number' && (todayScore === null || pts > todayScore)) {
+        todayScore = pts;
+      }
+    }
+  }
+
+  let streakDays = 0;
+  const cursor = new Date();
+  cursor.setHours(12, 0, 0, 0);
+  if (!daySet.has(toLocalDayKey(cursor.getTime()))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (daySet.has(toLocalDayKey(cursor.getTime()))) {
+    streakDays += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  const lastSession = runs[0] ?? null;
+  const prevSession = runs[1] ?? null;
+  const lastPts = lastSession?.details?.totalPoints;
+  const prevPts = prevSession?.details?.totalPoints;
+  const deltaFromPrev =
+    typeof lastPts === 'number' && typeof prevPts === 'number' ? lastPts - prevPts : null;
+
+  return {
+    doneToday: todayCount > 0,
+    todayScore,
+    todayCount,
+    streakDays,
+    lastSession,
+    prevSession,
+    deltaFromPrev,
+    totalRuns: runs.length,
+  };
+}
+
+export function getDaysSinceLastBenchmark(
+  sessions: PracticeSessionRecord[],
+  playerId: string
+): number | null {
+  const runs = sessions
+    .filter((s) => s.kind === 'daily_combine' && s.playerId === playerId)
+    .sort((a, b) => b.timestamp - a.timestamp);
+  if (runs.length === 0) return null;
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  const last = new Date(runs[0].timestamp);
+  last.setHours(0, 0, 0, 0);
+  return Math.max(0, Math.round((now.getTime() - last.getTime()) / (1000 * 60 * 60 * 24)));
+}
+
+export const DAILY_PRACTICE_POWER_DARTS = 30;
+export const DAILY_PRACTICE_CHECKOUT_MAX_SCORE = 30;
+export const DAILY_PRACTICE_STANDARD_CHECKOUTS: number[] = [
+  40, 32, 36, 50, 61, 64, 72, 81, 90, 100,
+];
+
+export function generateDailyPracticeCheckoutTargets(mode: 'standard' | 'random'): number[] {
+  if (mode === 'standard') {
+    return [...DAILY_PRACTICE_STANDARD_CHECKOUTS];
+  }
+  const pool: number[] = [];
+  for (let n = 41; n <= 100; n++) {
+    if (!BOGEY_CHECKOUTS.has(n)) pool.push(n);
+  }
+  const picked: number[] = [];
+  while (picked.length < 10 && pool.length > 0) {
+    const idx = Math.floor(Math.random() * pool.length);
+    picked.push(pool.splice(idx, 1)[0]);
+  }
+  return picked;
+}
+
+export function getDailyPracticeCheckoutPoints(darts: number, hit: boolean): number {
+  if (!hit) return 0;
+  if (darts <= 2) return 3;
+  if (darts === 3) return 2;
+  return 0;
+}
+
+export function createEmptyDailyPracticeSnapshot(
+  s1Target: 20 | 19,
+  s2IncludeBull: boolean,
+  s3Mode: 'standard' | 'random'
+): DailyPracticeSnapshot {
+  const dcPool = getDoublesClockPool(s2IncludeBull);
+  const s3Targets = generateDailyPracticeCheckoutTargets(s3Mode);
+  return {
+    stage: 1,
+    s1Target,
+    s1DartsThrown: 0,
+    s1Points: 0,
+    s1Trebles: 0,
+    s1Doubles: 0,
+    s1Singles: 0,
+    s1Misses: 0,
+    s1VisitDarts: [],
+    s1TurnScores: [],
+    s2IncludeBull,
+    s2State: {
+      targetIdx: 0,
+      triesOnTarget: 0,
+      totalDarts: 0,
+      perTarget: dcPool.map((d) => ({ token: d.token, hits: 0, darts: 0 })),
+      hitMap: createEmptyHitMap(),
+      finished: false,
+    },
+    s3Mode,
+    s3Targets,
+    s3TargetIdx: 0,
+    s3Remaining: s3Targets[0] ?? 40,
+    s3DartsInAttempt: 0,
+    s3VisitDarts: [],
+    s3Score: 0,
+    s3Cleared: 0,
+    s3TotalDarts: 0,
+    s3CompletedTargets: [],
+    hitMap: createEmptyHitMap(),
+    finished: false,
+  };
+}
+
+export function getDailyPracticeStatus(
+  sessions: PracticeSessionRecord[],
+  playerId: string
+): {
+  doneToday: boolean;
+  todayCount: number;
+  streakDays: number;
+  lastSession: PracticeSessionRecord | null;
+  totalRuns: number;
+} {
+  const runs = sessions
+    .filter((s) => s.kind === 'daily_practice' && s.playerId === playerId)
+    .sort((a, b) => b.timestamp - a.timestamp);
+
+  const daySet = new Set<string>();
+  const todayKey = toLocalDayKey(Date.now());
+  let todayCount = 0;
+
+  for (const s of runs) {
+    const key = toLocalDayKey(s.timestamp);
+    daySet.add(key);
+    if (key === todayKey) todayCount += 1;
+  }
+
+  let streakDays = 0;
+  const cursor = new Date();
+  cursor.setHours(12, 0, 0, 0);
+  if (!daySet.has(toLocalDayKey(cursor.getTime()))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (daySet.has(toLocalDayKey(cursor.getTime()))) {
+    streakDays += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  return {
+    doneToday: todayCount > 0,
+    todayCount,
+    streakDays,
+    lastSession: runs[0] ?? null,
+    totalRuns: runs.length,
+  };
 }
 
 export const BOGEY_CHECKOUTS = new Set([159, 162, 163, 165, 166, 168, 169]);
@@ -391,7 +838,13 @@ export function getScoringDrillPreset(id: ScoringDrillId): ScoringDrillPreset {
 }
 
 export function isActivePracticeKind(kind: unknown): kind is PracticeKind {
-  return kind === 'checkout' || kind === 'doubles_clock' || kind === 'scoring';
+  return (
+    kind === 'daily_practice' ||
+    kind === 'daily_combine' ||
+    kind === 'checkout' ||
+    kind === 'doubles_clock' ||
+    kind === 'scoring'
+  );
 }
 
 export function createEmptyPracticeBests(): PlayerPracticeBests {
@@ -404,6 +857,10 @@ export function createEmptyPracticeBests(): PlayerPracticeBests {
     bestDoublesClockBullDarts: null,
     bestScoring3DA: {},
     bestScoringAccuracy: {},
+    bestDailyCombineScore: null,
+    bestDailyCombineTier: null,
+    bestDailyPracticeScoring3DA: null,
+    bestDailyPracticeCheckoutScore: null,
     totalSessions: 0,
   };
 }
@@ -464,6 +921,29 @@ export function computePracticeBestsFromSessions(
               d.accuracyPct
             );
           }
+        }
+      } else if (s.kind === 'daily_combine' && typeof d.totalPoints === 'number') {
+        if (
+          existing.bestDailyCombineScore === null ||
+          d.totalPoints > existing.bestDailyCombineScore
+        ) {
+          existing.bestDailyCombineScore = d.totalPoints;
+          existing.bestDailyCombineTier = d.combineTier ?? getDailyCombineTier(d.totalPoints).id;
+        }
+      } else if (s.kind === 'daily_practice') {
+        if (
+          typeof d.stage1Avg3 === 'number' &&
+          (existing.bestDailyPracticeScoring3DA === null ||
+            d.stage1Avg3 > existing.bestDailyPracticeScoring3DA)
+        ) {
+          existing.bestDailyPracticeScoring3DA = d.stage1Avg3;
+        }
+        if (
+          typeof d.stage3Score === 'number' &&
+          (existing.bestDailyPracticeCheckoutScore === null ||
+            d.stage3Score > existing.bestDailyPracticeCheckoutScore)
+        ) {
+          existing.bestDailyPracticeCheckoutScore = d.stage3Score;
         }
       }
     }
@@ -601,6 +1081,30 @@ export function recordPracticeSession(
     ),
     bestScoring3DA: { ...(existing.bestScoring3DA || {}) },
     bestScoringAccuracy: { ...(existing.bestScoringAccuracy || {}) },
+    bestDailyCombineScore:
+      typeof bestPatch.bestDailyCombineScore === 'number'
+        ? existing.bestDailyCombineScore === null
+          ? bestPatch.bestDailyCombineScore
+          : Math.max(existing.bestDailyCombineScore, bestPatch.bestDailyCombineScore)
+        : existing.bestDailyCombineScore,
+    bestDailyCombineTier:
+      typeof bestPatch.bestDailyCombineScore === 'number' &&
+      (existing.bestDailyCombineScore === null ||
+        bestPatch.bestDailyCombineScore >= existing.bestDailyCombineScore)
+        ? bestPatch.bestDailyCombineTier ?? getDailyCombineTier(bestPatch.bestDailyCombineScore).id
+        : existing.bestDailyCombineTier,
+    bestDailyPracticeScoring3DA:
+      typeof bestPatch.bestDailyPracticeScoring3DA === 'number'
+        ? existing.bestDailyPracticeScoring3DA === null
+          ? bestPatch.bestDailyPracticeScoring3DA
+          : Math.max(existing.bestDailyPracticeScoring3DA, bestPatch.bestDailyPracticeScoring3DA)
+        : existing.bestDailyPracticeScoring3DA,
+    bestDailyPracticeCheckoutScore:
+      typeof bestPatch.bestDailyPracticeCheckoutScore === 'number'
+        ? existing.bestDailyPracticeCheckoutScore === null
+          ? bestPatch.bestDailyPracticeCheckoutScore
+          : Math.max(existing.bestDailyPracticeCheckoutScore, bestPatch.bestDailyPracticeCheckoutScore)
+        : existing.bestDailyPracticeCheckoutScore,
     totalSessions: (existing.totalSessions || 0) + 1,
   };
 

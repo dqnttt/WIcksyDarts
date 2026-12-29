@@ -12,8 +12,59 @@ import type {
   PlayerStats,
   SavedGameEntry,
   ThemeId,
+  TrashBin,
   X01Bucket,
 } from './types';
+
+export const TRASH_RETENTION_DAYS = 30;
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const TRASH_STORAGE_KEY = 'wicksy_darts_trash_v1';
+
+export function pruneExpiredTrash(bin: TrashBin, now = Date.now()): TrashBin {
+  return {
+    matches: (Array.isArray(bin?.matches) ? bin.matches : []).filter(
+      (entry) =>
+        entry?.item &&
+        typeof entry.deletedAt === 'number' &&
+        now - entry.deletedAt < TRASH_RETENTION_MS
+    ),
+    players: (Array.isArray(bin?.players) ? bin.players : []).filter(
+      (entry) =>
+        entry?.player &&
+        typeof entry.deletedAt === 'number' &&
+        now - entry.deletedAt < TRASH_RETENTION_MS
+    ),
+  };
+}
+
+export function loadTrashBin(): TrashBin {
+  if (typeof window === 'undefined') return { matches: [], players: [] };
+  try {
+    const raw = window.localStorage.getItem(TRASH_STORAGE_KEY);
+    if (!raw) return { matches: [], players: [] };
+    const parsed = JSON.parse(raw) as TrashBin;
+    const pruned = pruneExpiredTrash(parsed);
+    if (
+      pruned.matches.length !== (parsed.matches?.length || 0) ||
+      pruned.players.length !== (parsed.players?.length || 0)
+    ) {
+      window.localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(pruned));
+    }
+    return pruned;
+  } catch {
+    return { matches: [], players: [] };
+  }
+}
+
+export function persistTrashBin(bin: TrashBin): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const pruned = pruneExpiredTrash(bin);
+    window.localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(pruned));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function createEmptyHitMap(): HitMap {
   return { totalDarts: 0, hitsByKey: {} };

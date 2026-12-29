@@ -55,6 +55,7 @@ interface PlayViewProps {
   onDeletePracticeSession?: (id: string) => void;
   onReassignPracticeSession?: (sessionId: string, newPlayer: PlayerProfile) => void;
   onOpenPracticeHistory?: () => void;
+  onOpenDailyTrends?: (playerId: string, mode?: ActivePracticeConfig['kind']) => void;
   onUpdateSetup: (patch: Partial<MatchSetup>) => void;
   onTogglePlayer: (id: string) => void;
   onMovePlayer: (index: number, dir: -1 | 1) => void;
@@ -101,6 +102,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   onDeletePracticeSession,
   onReassignPracticeSession,
   onOpenPracticeHistory,
+  onOpenDailyTrends,
   onUpdateSetup,
   onTogglePlayer,
   onMovePlayer,
@@ -308,6 +310,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
               onDeleteSession={onDeletePracticeSession}
               onReassignSession={onReassignPracticeSession}
               onOpenPracticeHistory={onOpenPracticeHistory}
+              onOpenDailyTrends={onOpenDailyTrends}
             />
           </motion.div>
         ) : (

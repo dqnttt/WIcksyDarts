@@ -9,3 +9,10 @@
 - Made handicapped matches ineligible for records, stats, and badges, and added clear HCP badges everywhere
 - Added multi-player trend comparison across all 9 game modes with mode-specific metrics and variant filters
 - Added reorder controls in the Players tab so player order stays synced across the whole app
+- Limited match editing and deleting in clubs to the club leader
+- Added a 30-day Recently Deleted backup bin for matches and players with restore and permanent delete
+- Added clear Edited badges and timestamps to edited matches
+- Made the match win song smoothly fade out when closing the finish screen or starting a new game
+- Added the Daily 57 Combine routine in Practice (Shanghai 10–15, Doubles D1–D20 + Bull, Shanghai 15–20) with grading tiers, daily streaks, Trends charts, and a direct shortcut from Practice
+- Added a 3-stage Daily Practice Mode (Power Scoring at 20 or 19, Doubles Clock counting toward Doubles Clock records and stats, and a 10-target Checkout Ladder) with daily streaks and trend tracking
+- Reframed the 57-dart JDC Challenge as a periodic Benchmark Test showing days since last test instead of a daily streak
