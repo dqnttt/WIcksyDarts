@@ -17,3 +17,4 @@
 - Added a 3-stage Daily Practice Mode (Power Scoring at 20 or 19, Doubles Clock counting toward Doubles Clock records and stats, and a 10-target Checkout Ladder) with daily streaks and trend tracking
 - Reframed the 57-dart JDC Challenge as a periodic Benchmark Test showing days since last test instead of a daily streak
 - Replaced the Switch Club button with a red Leave Club button and confirmation prompt to prevent leaving by accident
+- Animated gradient app themes so colors flow continuously rightward like a wave across buttons, text, icons, borders, and background, with a wave speed slider and presets in Settings

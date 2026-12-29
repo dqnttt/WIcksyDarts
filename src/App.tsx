@@ -1071,10 +1071,25 @@ export default function App() {
     });
   }, [activePlayers]);
 
-  // Apply theme, low-power mode & audio settings
+  // Apply theme, gradient wave speed, low-power mode & audio settings
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', settings.theme || 'emerald');
-    document.documentElement.setAttribute('data-low-power', settings.lowPowerMode ? 'true' : 'false');
+    const themeId = settings.theme || 'emerald';
+    const isGradient = themeId.startsWith('grad_');
+    const speed =
+      typeof settings.gradientSpeed === 'number' && Number.isFinite(settings.gradientSpeed)
+        ? Math.max(0, Math.min(3, settings.gradientSpeed))
+        : 1;
+    const paused = !isGradient || speed === 0;
+    const waveSec = speed > 0 ? Math.max(3, 10 / speed) : 10;
+    const ambientSec = speed > 0 ? Math.max(5, 16 / speed) : 16;
+
+    const root = document.documentElement;
+    root.setAttribute('data-theme', themeId);
+    root.setAttribute('data-gradient-theme', isGradient ? 'true' : 'false');
+    root.setAttribute('data-gradient-paused', paused ? 'true' : 'false');
+    root.setAttribute('data-low-power', settings.lowPowerMode ? 'true' : 'false');
+    root.style.setProperty('--gradient-wave-duration', `${waveSec.toFixed(2)}s`);
+    root.style.setProperty('--gradient-ambient-duration', `${ambientSec.toFixed(2)}s`);
     SoundFX.enabled = Boolean(settings.soundEnabled);
     SoundFX.hapticsEnabled = settings.hapticsEnabled !== false;
     SoundFX.victoryMusicEnabled = settings.victoryMusicEnabled !== false;

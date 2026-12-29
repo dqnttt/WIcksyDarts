@@ -229,6 +229,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   compactScoring: true,
   victoryMusicEnabled: true,
   lowPowerMode: false,
+  gradientSpeed: 1,
 };
 
 export function createDefaultPlayers(): PlayerProfile[] {
@@ -621,6 +622,9 @@ function sanitizeImportedSettings(raw: unknown): Partial<AppSettings> | null {
 
   if (typeof src.theme === 'string' && VALID_THEME_IDS.has(src.theme)) {
     out.theme = src.theme as ThemeId;
+  }
+  if (typeof src.gradientSpeed === 'number' && Number.isFinite(src.gradientSpeed)) {
+    out.gradientSpeed = Math.max(0, Math.min(3, Math.round(src.gradientSpeed * 4) / 4));
   }
   if (src.inputMode !== undefined) {
     out.inputMode = 'keypad';

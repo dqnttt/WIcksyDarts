@@ -181,6 +181,7 @@ export interface AppSettings {
   victoryMusicEnabled?: boolean;
   lowPowerMode?: boolean;
   defaultPlayerId?: string;
+  gradientSpeed?: number;
 }
 
 export interface MatchSetup {

@@ -191,112 +191,168 @@
   --accent: #f97316;
   --accent-hover: #fb923c;
   --accent-text: #fdba74;
+  --accent-text-1: #fcd34d;
+  --accent-text-2: #fdba74;
+  --accent-text-3: #fda4af;
+  --accent-c1: #f59e0b;
+  --accent-c2: #f97316;
+  --accent-c3: #f43f5e;
   --accent-contrast: #1b0706;
-  --accent-gradient: linear-gradient(135deg, #f59e0b 0%, #f97316 48%, #f43f5e 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #fbbf24 0%, #fb923c 48%, #fb7185 100%);
-  --accent-soft: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(244, 63, 94, 0.16));
+  --accent-gradient: linear-gradient(90deg, #f59e0b 0%, #f97316 12.5%, #f43f5e 25%, #f97316 37.5%, #f59e0b 50%, #f97316 62.5%, #f43f5e 75%, #f97316 87.5%, #f59e0b 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #fbbf24 0%, #fb923c 12.5%, #fb7185 25%, #fb923c 37.5%, #fbbf24 50%, #fb923c 62.5%, #fb7185 75%, #fb923c 87.5%, #fbbf24 100%);
+  --accent-soft: linear-gradient(90deg, rgba(245, 158, 11, 0.22) 0%, rgba(249, 115, 22, 0.18) 12.5%, rgba(244, 63, 94, 0.22) 25%, rgba(249, 115, 22, 0.18) 37.5%, rgba(245, 158, 11, 0.22) 50%, rgba(249, 115, 22, 0.18) 62.5%, rgba(244, 63, 94, 0.22) 75%, rgba(249, 115, 22, 0.18) 87.5%, rgba(245, 158, 11, 0.22) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(245, 158, 11, 0.14) 0%, rgba(249, 115, 22, 0.09) 12.5%, rgba(244, 63, 94, 0.14) 25%, rgba(249, 115, 22, 0.09) 37.5%, rgba(245, 158, 11, 0.14) 50%, rgba(249, 115, 22, 0.09) 62.5%, rgba(244, 63, 94, 0.14) 75%, rgba(249, 115, 22, 0.09) 87.5%, rgba(245, 158, 11, 0.14) 100%);
   --accent-border: rgba(249, 115, 22, 0.55);
-  --accent-glow: rgba(245, 158, 11, 0.26);
-  --accent-glow-2: rgba(244, 63, 94, 0.22);
-  --accent-glow-strong: rgba(244, 63, 94, 0.45);
+  --accent-glow: rgba(245, 158, 11, 0.28);
+  --accent-glow-2: rgba(244, 63, 94, 0.24);
+  --accent-glow-strong: rgba(244, 63, 94, 0.48);
 }
 
 [data-theme="grad_aurora"] {
   --accent: #06b6d4;
   --accent-hover: #22d3ee;
   --accent-text: #67e8f9;
+  --accent-text-1: #6ee7b7;
+  --accent-text-2: #67e8f9;
+  --accent-text-3: #a5b4fc;
+  --accent-c1: #10b981;
+  --accent-c2: #06b6d4;
+  --accent-c3: #6366f1;
   --accent-contrast: #031518;
-  --accent-gradient: linear-gradient(135deg, #10b981 0%, #06b6d4 52%, #6366f1 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #34d399 0%, #22d3ee 52%, #818cf8 100%);
-  --accent-soft: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(99, 102, 241, 0.16));
+  --accent-gradient: linear-gradient(90deg, #10b981 0%, #06b6d4 12.5%, #6366f1 25%, #06b6d4 37.5%, #10b981 50%, #06b6d4 62.5%, #6366f1 75%, #06b6d4 87.5%, #10b981 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #34d399 0%, #22d3ee 12.5%, #818cf8 25%, #22d3ee 37.5%, #34d399 50%, #22d3ee 62.5%, #818cf8 75%, #22d3ee 87.5%, #34d399 100%);
+  --accent-soft: linear-gradient(90deg, rgba(16, 185, 129, 0.22) 0%, rgba(6, 182, 212, 0.19) 12.5%, rgba(99, 102, 241, 0.22) 25%, rgba(6, 182, 212, 0.19) 37.5%, rgba(16, 185, 129, 0.22) 50%, rgba(6, 182, 212, 0.19) 62.5%, rgba(99, 102, 241, 0.22) 75%, rgba(6, 182, 212, 0.19) 87.5%, rgba(16, 185, 129, 0.22) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(16, 185, 129, 0.14) 0%, rgba(6, 182, 212, 0.1) 12.5%, rgba(99, 102, 241, 0.14) 25%, rgba(6, 182, 212, 0.1) 37.5%, rgba(16, 185, 129, 0.14) 50%, rgba(6, 182, 212, 0.1) 62.5%, rgba(99, 102, 241, 0.14) 75%, rgba(6, 182, 212, 0.1) 87.5%, rgba(16, 185, 129, 0.14) 100%);
   --accent-border: rgba(6, 182, 212, 0.55);
-  --accent-glow: rgba(16, 185, 129, 0.26);
-  --accent-glow-2: rgba(99, 102, 241, 0.22);
-  --accent-glow-strong: rgba(6, 182, 212, 0.46);
+  --accent-glow: rgba(16, 185, 129, 0.28);
+  --accent-glow-2: rgba(99, 102, 241, 0.25);
+  --accent-glow-strong: rgba(6, 182, 212, 0.48);
 }
 
 [data-theme="grad_electric"] {
   --accent: #3b82f6;
   --accent-hover: #60a5fa;
   --accent-text: #93c5fd;
+  --accent-text-1: #67e8f9;
+  --accent-text-2: #93c5fd;
+  --accent-text-3: #c4b5fd;
+  --accent-c1: #06b6d4;
+  --accent-c2: #3b82f6;
+  --accent-c3: #8b5cf6;
   --accent-contrast: #020e22;
-  --accent-gradient: linear-gradient(135deg, #06b6d4 0%, #3b82f6 50%, #8b5cf6 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #22d3ee 0%, #60a5fa 50%, #a78bfa 100%);
-  --accent-soft: linear-gradient(135deg, rgba(6, 182, 212, 0.18), rgba(139, 92, 246, 0.18));
+  --accent-gradient: linear-gradient(90deg, #06b6d4 0%, #3b82f6 12.5%, #8b5cf6 25%, #3b82f6 37.5%, #06b6d4 50%, #3b82f6 62.5%, #8b5cf6 75%, #3b82f6 87.5%, #06b6d4 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #22d3ee 0%, #60a5fa 12.5%, #a78bfa 25%, #60a5fa 37.5%, #22d3ee 50%, #60a5fa 62.5%, #a78bfa 75%, #60a5fa 87.5%, #22d3ee 100%);
+  --accent-soft: linear-gradient(90deg, rgba(6, 182, 212, 0.21) 0%, rgba(59, 130, 246, 0.2) 12.5%, rgba(139, 92, 246, 0.22) 25%, rgba(59, 130, 246, 0.2) 37.5%, rgba(6, 182, 212, 0.21) 50%, rgba(59, 130, 246, 0.2) 62.5%, rgba(139, 92, 246, 0.22) 75%, rgba(59, 130, 246, 0.2) 87.5%, rgba(6, 182, 212, 0.21) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(6, 182, 212, 0.14) 0%, rgba(59, 130, 246, 0.1) 12.5%, rgba(139, 92, 246, 0.15) 25%, rgba(59, 130, 246, 0.1) 37.5%, rgba(6, 182, 212, 0.14) 50%, rgba(59, 130, 246, 0.1) 62.5%, rgba(139, 92, 246, 0.15) 75%, rgba(59, 130, 246, 0.1) 87.5%, rgba(6, 182, 212, 0.14) 100%);
   --accent-border: rgba(59, 130, 246, 0.58);
-  --accent-glow: rgba(6, 182, 212, 0.25);
-  --accent-glow-2: rgba(139, 92, 246, 0.24);
-  --accent-glow-strong: rgba(59, 130, 246, 0.48);
+  --accent-glow: rgba(6, 182, 212, 0.27);
+  --accent-glow-2: rgba(139, 92, 246, 0.26);
+  --accent-glow-strong: rgba(59, 130, 246, 0.5);
 }
 
 [data-theme="grad_synth"] {
   --accent: #d946ef;
   --accent-hover: #e879f9;
   --accent-text: #f0abfc;
+  --accent-text-1: #c4b5fd;
+  --accent-text-2: #f0abfc;
+  --accent-text-3: #f9a8d4;
+  --accent-c1: #8b5cf6;
+  --accent-c2: #d946ef;
+  --accent-c3: #ec4899;
   --accent-contrast: #1b0321;
-  --accent-gradient: linear-gradient(135deg, #8b5cf6 0%, #d946ef 50%, #ec4899 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #a78bfa 0%, #e879f9 50%, #f472b6 100%);
-  --accent-soft: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(236, 72, 153, 0.17));
+  --accent-gradient: linear-gradient(90deg, #8b5cf6 0%, #d946ef 12.5%, #ec4899 25%, #d946ef 37.5%, #8b5cf6 50%, #d946ef 62.5%, #ec4899 75%, #d946ef 87.5%, #8b5cf6 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #a78bfa 0%, #e879f9 12.5%, #f472b6 25%, #e879f9 37.5%, #a78bfa 50%, #e879f9 62.5%, #f472b6 75%, #e879f9 87.5%, #a78bfa 100%);
+  --accent-soft: linear-gradient(90deg, rgba(139, 92, 246, 0.23) 0%, rgba(217, 70, 239, 0.2) 12.5%, rgba(236, 72, 153, 0.23) 25%, rgba(217, 70, 239, 0.2) 37.5%, rgba(139, 92, 246, 0.23) 50%, rgba(217, 70, 239, 0.2) 62.5%, rgba(236, 72, 153, 0.23) 75%, rgba(217, 70, 239, 0.2) 87.5%, rgba(139, 92, 246, 0.23) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(139, 92, 246, 0.15) 0%, rgba(217, 70, 239, 0.1) 12.5%, rgba(236, 72, 153, 0.14) 25%, rgba(217, 70, 239, 0.1) 37.5%, rgba(139, 92, 246, 0.15) 50%, rgba(217, 70, 239, 0.1) 62.5%, rgba(236, 72, 153, 0.14) 75%, rgba(217, 70, 239, 0.1) 87.5%, rgba(139, 92, 246, 0.15) 100%);
   --accent-border: rgba(217, 70, 239, 0.58);
-  --accent-glow: rgba(139, 92, 246, 0.28);
-  --accent-glow-2: rgba(236, 72, 153, 0.24);
-  --accent-glow-strong: rgba(217, 70, 239, 0.48);
+  --accent-glow: rgba(139, 92, 246, 0.3);
+  --accent-glow-2: rgba(236, 72, 153, 0.26);
+  --accent-glow-strong: rgba(217, 70, 239, 0.5);
 }
 
 [data-theme="grad_inferno"] {
   --accent: #f97316;
   --accent-hover: #fb923c;
   --accent-text: #fed7aa;
+  --accent-text-1: #fca5a5;
+  --accent-text-2: #fdba74;
+  --accent-text-3: #fde047;
+  --accent-c1: #ef4444;
+  --accent-c2: #f97316;
+  --accent-c3: #facc15;
   --accent-contrast: #1b0602;
-  --accent-gradient: linear-gradient(135deg, #ef4444 0%, #f97316 52%, #facc15 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #f87171 0%, #fb923c 52%, #fde047 100%);
-  --accent-soft: linear-gradient(135deg, rgba(239, 68, 68, 0.2), rgba(250, 204, 21, 0.15));
+  --accent-gradient: linear-gradient(90deg, #ef4444 0%, #f97316 12.5%, #facc15 25%, #f97316 37.5%, #ef4444 50%, #f97316 62.5%, #facc15 75%, #f97316 87.5%, #ef4444 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #f87171 0%, #fb923c 12.5%, #fde047 25%, #fb923c 37.5%, #f87171 50%, #fb923c 62.5%, #fde047 75%, #fb923c 87.5%, #f87171 100%);
+  --accent-soft: linear-gradient(90deg, rgba(239, 68, 68, 0.23) 0%, rgba(249, 115, 22, 0.2) 12.5%, rgba(250, 204, 21, 0.2) 25%, rgba(249, 115, 22, 0.2) 37.5%, rgba(239, 68, 68, 0.23) 50%, rgba(249, 115, 22, 0.2) 62.5%, rgba(250, 204, 21, 0.2) 75%, rgba(249, 115, 22, 0.2) 87.5%, rgba(239, 68, 68, 0.23) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(239, 68, 68, 0.15) 0%, rgba(249, 115, 22, 0.1) 12.5%, rgba(250, 204, 21, 0.11) 25%, rgba(249, 115, 22, 0.1) 37.5%, rgba(239, 68, 68, 0.15) 50%, rgba(249, 115, 22, 0.1) 62.5%, rgba(250, 204, 21, 0.11) 75%, rgba(249, 115, 22, 0.1) 87.5%, rgba(239, 68, 68, 0.15) 100%);
   --accent-border: rgba(249, 115, 22, 0.58);
-  --accent-glow: rgba(239, 68, 68, 0.27);
-  --accent-glow-2: rgba(250, 204, 21, 0.18);
-  --accent-glow-strong: rgba(249, 115, 22, 0.48);
+  --accent-glow: rgba(239, 68, 68, 0.29);
+  --accent-glow-2: rgba(250, 204, 21, 0.22);
+  --accent-glow-strong: rgba(249, 115, 22, 0.5);
 }
 
 [data-theme="grad_mint"] {
   --accent: #14b8a6;
   --accent-hover: #2dd4bf;
   --accent-text: #5eead4;
+  --accent-text-1: #bef264;
+  --accent-text-2: #6ee7b7;
+  --accent-text-3: #5eead4;
+  --accent-c1: #84cc16;
+  --accent-c2: #10b981;
+  --accent-c3: #14b8a6;
   --accent-contrast: #061b12;
-  --accent-gradient: linear-gradient(135deg, #84cc16 0%, #10b981 50%, #14b8a6 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #a3e635 0%, #34d399 50%, #2dd4bf 100%);
-  --accent-soft: linear-gradient(135deg, rgba(132, 204, 22, 0.17), rgba(20, 184, 166, 0.17));
+  --accent-gradient: linear-gradient(90deg, #84cc16 0%, #10b981 12.5%, #14b8a6 25%, #10b981 37.5%, #84cc16 50%, #10b981 62.5%, #14b8a6 75%, #10b981 87.5%, #84cc16 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #a3e635 0%, #34d399 12.5%, #2dd4bf 25%, #34d399 37.5%, #a3e635 50%, #34d399 62.5%, #2dd4bf 75%, #34d399 87.5%, #a3e635 100%);
+  --accent-soft: linear-gradient(90deg, rgba(132, 204, 22, 0.2) 0%, rgba(16, 185, 129, 0.19) 12.5%, rgba(20, 184, 166, 0.22) 25%, rgba(16, 185, 129, 0.19) 37.5%, rgba(132, 204, 22, 0.2) 50%, rgba(16, 185, 129, 0.19) 62.5%, rgba(20, 184, 166, 0.22) 75%, rgba(16, 185, 129, 0.19) 87.5%, rgba(132, 204, 22, 0.2) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(132, 204, 22, 0.13) 0%, rgba(16, 185, 129, 0.1) 12.5%, rgba(20, 184, 166, 0.14) 25%, rgba(16, 185, 129, 0.1) 37.5%, rgba(132, 204, 22, 0.13) 50%, rgba(16, 185, 129, 0.1) 62.5%, rgba(20, 184, 166, 0.14) 75%, rgba(16, 185, 129, 0.1) 87.5%, rgba(132, 204, 22, 0.13) 100%);
   --accent-border: rgba(16, 185, 129, 0.55);
-  --accent-glow: rgba(132, 204, 22, 0.24);
-  --accent-glow-2: rgba(20, 184, 166, 0.22);
-  --accent-glow-strong: rgba(20, 184, 166, 0.46);
+  --accent-glow: rgba(132, 204, 22, 0.26);
+  --accent-glow-2: rgba(20, 184, 166, 0.24);
+  --accent-glow-strong: rgba(20, 184, 166, 0.48);
 }
 
 [data-theme="grad_royal"] {
   --accent: #f59e0b;
   --accent-hover: #fbbf24;
   --accent-text: #fde68a;
+  --accent-text-1: #fef08a;
+  --accent-text-2: #fcd34d;
+  --accent-text-3: #fdba74;
+  --accent-c1: #facc15;
+  --accent-c2: #f59e0b;
+  --accent-c3: #f97316;
   --accent-contrast: #1a0f02;
-  --accent-gradient: linear-gradient(135deg, #facc15 0%, #f59e0b 48%, #f97316 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #fef08a 0%, #fbbf24 48%, #fb923c 100%);
-  --accent-soft: linear-gradient(135deg, rgba(250, 204, 21, 0.18), rgba(249, 115, 22, 0.16));
+  --accent-gradient: linear-gradient(90deg, #facc15 0%, #f59e0b 12.5%, #f97316 25%, #f59e0b 37.5%, #facc15 50%, #f59e0b 62.5%, #f97316 75%, #f59e0b 87.5%, #facc15 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #fef08a 0%, #fbbf24 12.5%, #fb923c 25%, #fbbf24 37.5%, #fef08a 50%, #fbbf24 62.5%, #fb923c 75%, #fbbf24 87.5%, #fef08a 100%);
+  --accent-soft: linear-gradient(90deg, rgba(250, 204, 21, 0.21) 0%, rgba(245, 158, 11, 0.19) 12.5%, rgba(249, 115, 22, 0.21) 25%, rgba(245, 158, 11, 0.19) 37.5%, rgba(250, 204, 21, 0.21) 50%, rgba(245, 158, 11, 0.19) 62.5%, rgba(249, 115, 22, 0.21) 75%, rgba(245, 158, 11, 0.19) 87.5%, rgba(250, 204, 21, 0.21) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(250, 204, 21, 0.13) 0%, rgba(245, 158, 11, 0.1) 12.5%, rgba(249, 115, 22, 0.13) 25%, rgba(245, 158, 11, 0.1) 37.5%, rgba(250, 204, 21, 0.13) 50%, rgba(245, 158, 11, 0.1) 62.5%, rgba(249, 115, 22, 0.13) 75%, rgba(245, 158, 11, 0.1) 87.5%, rgba(250, 204, 21, 0.13) 100%);
   --accent-border: rgba(245, 158, 11, 0.58);
-  --accent-glow: rgba(250, 204, 21, 0.24);
-  --accent-glow-2: rgba(249, 115, 22, 0.22);
-  --accent-glow-strong: rgba(245, 158, 11, 0.48);
+  --accent-glow: rgba(250, 204, 21, 0.26);
+  --accent-glow-2: rgba(249, 115, 22, 0.24);
+  --accent-glow-strong: rgba(245, 158, 11, 0.5);
 }
 
 [data-theme="grad_twilight"] {
   --accent: #a855f7;
   --accent-hover: #c084fc;
   --accent-text: #e9d5ff;
+  --accent-text-1: #a5b4fc;
+  --accent-text-2: #d8b4fe;
+  --accent-text-3: #fda4af;
+  --accent-c1: #6366f1;
+  --accent-c2: #a855f7;
+  --accent-c3: #f43f5e;
   --accent-contrast: #ffffff;
-  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #f43f5e 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #818cf8 0%, #c084fc 50%, #fb7185 100%);
-  --accent-soft: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(244, 63, 94, 0.17));
+  --accent-gradient: linear-gradient(90deg, #6366f1 0%, #a855f7 12.5%, #f43f5e 25%, #a855f7 37.5%, #6366f1 50%, #a855f7 62.5%, #f43f5e 75%, #a855f7 87.5%, #6366f1 100%);
+  --accent-gradient-hover: linear-gradient(90deg, #818cf8 0%, #c084fc 12.5%, #fb7185 25%, #c084fc 37.5%, #818cf8 50%, #c084fc 62.5%, #fb7185 75%, #c084fc 87.5%, #818cf8 100%);
+  --accent-soft: linear-gradient(90deg, rgba(99, 102, 241, 0.23) 0%, rgba(168, 85, 247, 0.2) 12.5%, rgba(244, 63, 94, 0.22) 25%, rgba(168, 85, 247, 0.2) 37.5%, rgba(99, 102, 241, 0.23) 50%, rgba(168, 85, 247, 0.2) 62.5%, rgba(244, 63, 94, 0.22) 75%, rgba(168, 85, 247, 0.2) 87.5%, rgba(99, 102, 241, 0.23) 100%);
+  --accent-veil: linear-gradient(90deg, rgba(99, 102, 241, 0.15) 0%, rgba(168, 85, 247, 0.1) 12.5%, rgba(244, 63, 94, 0.14) 25%, rgba(168, 85, 247, 0.1) 37.5%, rgba(99, 102, 241, 0.15) 50%, rgba(168, 85, 247, 0.1) 62.5%, rgba(244, 63, 94, 0.14) 75%, rgba(168, 85, 247, 0.1) 87.5%, rgba(99, 102, 241, 0.15) 100%);
   --accent-border: rgba(168, 85, 247, 0.58);
-  --accent-glow: rgba(99, 102, 241, 0.27);
-  --accent-glow-2: rgba(244, 63, 94, 0.22);
-  --accent-glow-strong: rgba(168, 85, 247, 0.48);
+  --accent-glow: rgba(99, 102, 241, 0.29);
+  --accent-glow-2: rgba(244, 63, 94, 0.24);
+  --accent-glow-strong: rgba(168, 85, 247, 0.5);
 }
 
 @layer base {
@@ -531,6 +587,122 @@
 
 .animate-bust-shake {
   animation: bustShake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Flowing continuous rightward gradient wave animations */
+:root {
+  --gradient-wave-duration: 10s;
+  --gradient-ambient-duration: 16s;
+}
+
+@keyframes gradientWaveRight {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes accentTextWave {
+  0%, 100% { color: var(--accent-text-1, var(--accent-text)); }
+  25%, 75% { color: var(--accent-text-2, var(--accent-text)); }
+  50% { color: var(--accent-text-3, var(--accent-text)); }
+}
+
+@keyframes accentBorderWave {
+  0%, 100% { border-color: var(--accent-c1, var(--accent)); }
+  25%, 75% { border-color: var(--accent-c2, var(--accent)); }
+  50% { border-color: var(--accent-c3, var(--accent)); }
+}
+
+@keyframes accentGlowWave {
+  0%, 100% { box-shadow: 0 8px 24px -10px var(--accent-glow); }
+  50% { box-shadow: 0 8px 24px -10px var(--accent-glow-2, var(--accent-glow-strong)); }
+}
+
+/* Apply cohesive continuous rightward wave across buttons, active cards, soft badges, text & icons */
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .accent-btn,
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .accent-btn:hover:not(:disabled),
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .accent-bg,
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .accent-bg:hover:not(:disabled) {
+  background-size: 200% 100%;
+  animation:
+    gradientWaveRight var(--gradient-wave-duration) linear infinite,
+    accentGlowWave var(--gradient-wave-duration) linear infinite;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .accent-soft {
+  background-size: 200% 100%;
+  animation:
+    gradientWaveRight var(--gradient-wave-duration) linear infinite,
+    accentBorderWave var(--gradient-wave-duration) linear infinite;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .accent-text {
+  animation: accentTextWave var(--gradient-wave-duration) linear infinite;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .accent-border-solid {
+  animation: accentBorderWave var(--gradient-wave-duration) linear infinite;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .surface-card-active {
+  animation: accentBorderWave var(--gradient-wave-duration) linear infinite;
+}
+
+/* Full-app flowing rightward wave veil behind cards & across the viewport */
+[data-gradient-theme="true"]:not([data-low-power="true"]) .android-shell::before {
+  left: 50%;
+  top: 0;
+  width: min(540px, 100vw);
+  height: 280px;
+  margin-left: 0;
+  transform: translateX(-50%);
+  background: var(--accent-veil);
+  background-size: 200% 100%;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0) 100%);
+  opacity: 1;
+  will-change: background-position;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .android-shell::before {
+  animation: gradientWaveRight var(--gradient-ambient-duration) linear infinite;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]) .android-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  left: 50%;
+  width: min(540px, 100vw);
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: var(--accent-veil);
+  background-size: 200% 100%;
+  opacity: 0.62;
+  z-index: 0;
+  will-change: background-position;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .android-shell::after {
+  animation: gradientWaveRight var(--gradient-ambient-duration) linear infinite;
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]) .surface-card {
+  background: rgba(19, 19, 23, 0.86);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .gradient-swatch-live {
+  background-size: 200% 100%;
+  animation: gradientWaveRight var(--gradient-wave-duration) linear infinite;
+}
+
+/* Continuous rightward wave tint on desktop backdrop too */
+[data-gradient-theme="true"]:not([data-low-power="true"]):not([data-gradient-paused="true"]) .android-backdrop {
+  background-image:
+    var(--accent-veil),
+    linear-gradient(#060607, #060607);
+  background-size: 200% 100%, 100% 100%;
+  animation: gradientWaveRight var(--gradient-ambient-duration) linear infinite;
 }
 
 /* Hide scrollbars cleanly for mobile carousels */

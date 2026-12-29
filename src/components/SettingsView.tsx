@@ -81,6 +81,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     typeof settings.voiceVolume === 'number' && Number.isFinite(settings.voiceVolume)
       ? Math.max(0, Math.min(1, settings.voiceVolume))
       : 1.0;
+  const gradientSpeed =
+    typeof settings.gradientSpeed === 'number' && Number.isFinite(settings.gradientSpeed)
+      ? Math.max(0, Math.min(3, settings.gradientSpeed))
+      : 1.0;
+  const isGradientTheme = (settings.theme || '').startsWith('grad_');
 
   return (
     <div className="space-y-4">
@@ -348,9 +353,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   <span
                     className={`w-7 h-7 rounded-lg shadow-sm ${
-                      active ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1c1c22]' : ''
+                      active ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1c1c22] gradient-swatch-live' : ''
                     }`}
-                    style={{ background: t.swatch }}
+                    style={{
+                      background:
+                        active && isGradientTheme
+                          ? 'var(--accent-gradient)'
+                          : t.swatch,
+                    }}
                   />
                   <span className={`text-[10px] font-bold leading-tight text-center ${active ? 'text-white' : 'text-zinc-300'}`}>
                     {t.label}
@@ -358,6 +368,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </motion.button>
               );
             })}
+          </div>
+
+          {/* Gradient Wave Speed Control */}
+          <div className={`surface-inset rounded-xl p-3 space-y-2.5 mt-2 ${!isGradientTheme ? 'opacity-65' : ''}`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-bold text-zinc-200">Gradient Wave Speed</div>
+              <span className="font-mono-stat text-[11px] font-bold accent-text">
+                {gradientSpeed === 0 ? 'Off (Static)' : `${gradientSpeed.toFixed(2).replace(/\.00$/, '.0').replace(/(\.\d)0$/, '$1')}x`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={3}
+              step={0.25}
+              value={gradientSpeed}
+              aria-label="Gradient wave speed"
+              onChange={(e) => onUpdateSetting('gradientSpeed', Number(e.target.value))}
+              className="w-full accent-[var(--accent)]"
+            />
+            <div className="grid grid-cols-5 gap-1">
+              {(
+                [
+                  { val: 0, label: 'Off' },
+                  { val: 0.5, label: 'Slow' },
+                  { val: 1, label: 'Normal' },
+                  { val: 2, label: 'Fast' },
+                  { val: 3, label: 'Turbo' },
+                ] as const
+              ).map((preset) => {
+                const active = gradientSpeed === preset.val;
+                return (
+                  <button
+                    key={preset.val}
+                    type="button"
+                    onClick={() => {
+                      SoundFX.tap();
+                      onUpdateSetting('gradientSpeed', preset.val);
+                    }}
+                    className={`py-1.5 rounded-lg text-[10px] font-bold min-h-[32px] transition-colors ${
+                      active ? 'accent-btn' : 'surface-key text-zinc-300'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            {!isGradientTheme ? (
+              <p className="text-[10px] text-zinc-500">
+                Select any gradient theme above to see the wave flow across the app.
+              </p>
+            ) : settings.lowPowerMode ? (
+              <p className="text-[10px] text-amber-300/90">
+                Low Power Mode is on — turn it off to animate the gradient wave.
+              </p>
+            ) : null}
           </div>
         </div>
 
