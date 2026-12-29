@@ -62,6 +62,12 @@ import { LaunchSplash } from './components/LaunchSplash';
 import { MatchView } from './components/MatchView';
 import { Modal } from './components/Modal';
 import { PlayView } from './components/PlayView';
+import { ToastBanner, type ToastMessage } from './components/ToastBanner';
+
+const loadHistoryView = () => import('./components/HistoryView');
+const loadPlayersView = () => import('./components/PlayersView');
+const loadSettingsView = () => import('./components/SettingsView');
+const loadStatsView = () => import('./components/StatsView');
 
 const ClubSyncModal = lazy(() =>
   import('./components/ClubSyncModal').then((m) => ({ default: m.ClubSyncModal }))
@@ -70,7 +76,7 @@ const CastTvModal = lazy(() =>
   import('./components/CastTvModal').then((m) => ({ default: m.CastTvModal }))
 );
 const HistoryView = lazy(() =>
-  import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
+  loadHistoryView().then((m) => ({ default: m.HistoryView }))
 );
 const LogPastCamdenModal = lazy(() =>
   import('./components/LogPastCamdenModal').then((m) => ({ default: m.LogPastCamdenModal }))
@@ -79,16 +85,16 @@ const MatchStatsDrawer = lazy(() =>
   import('./components/MatchStatsDrawer').then((m) => ({ default: m.MatchStatsDrawer }))
 );
 const PlayersView = lazy(() =>
-  import('./components/PlayersView').then((m) => ({ default: m.PlayersView }))
+  loadPlayersView().then((m) => ({ default: m.PlayersView }))
 );
 const PracticeArena = lazy(() =>
   import('./components/PracticeArena').then((m) => ({ default: m.PracticeArena }))
 );
 const SettingsView = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+  loadSettingsView().then((m) => ({ default: m.SettingsView }))
 );
 const StatsView = lazy(() =>
-  import('./components/StatsView').then((m) => ({ default: m.StatsView }))
+  loadStatsView().then((m) => ({ default: m.StatsView }))
 );
 const TvScoreboardView = lazy(() =>
   import('./components/TvScoreboardView').then((m) => ({ default: m.TvScoreboardView }))
@@ -241,6 +247,26 @@ export default function App() {
   const [match, setMatch] = useState<MatchState | null>(initialRef.current.activeMatch);
   const [activeTab, setActiveTab] = useState<TabId>('play');
   const [tabDir, setTabDir] = useState<1 | -1>(1);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const pendingScrollTopRef = useRef(false);
+
+  // Preload lazy tab views in the background so switching tabs never flashes blank
+  useEffect(() => {
+    const preload = () => {
+      void loadPlayersView();
+      void loadStatsView();
+      void loadHistoryView();
+      void loadSettingsView();
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const id = (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback: (id: number) => void }).requestIdleCallback(preload, { timeout: 1200 });
+      return () => {
+        (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(id);
+      };
+    }
+    const timer = setTimeout(preload, 350);
+    return () => clearTimeout(timer);
+  }, []);
   const [historyScope, setHistoryScope] = useState<'matches' | 'practice'>('matches');
   const [statsOpenHallToken, setStatsOpenHallToken] = useState<number>(0);
   const [logPastCamdenOpen, setLogPastCamdenOpen] = useState<boolean>(false);
@@ -344,10 +370,11 @@ export default function App() {
     camdenTiers: {},
   }));
 
-  const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [burst, setBurst] = useState<CelebrationBurst | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastSeqRef = useRef(0);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cpuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -518,10 +545,17 @@ export default function App() {
     return Math.max(tvViewers, fsCount);
   }, [tvViewers, hostTvDoc?.viewers]);
 
-  const showToast = useCallback((msg: string, isError = false) => {
-    setToast({ msg, isError });
+  const dismissToast = useCallback(() => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 2400);
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback((msg: string, isError = false) => {
+    const durationMs = isError ? 3200 : 2500;
+    toastSeqRef.current += 1;
+    setToast({ id: toastSeqRef.current, msg, isError, durationMs });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), durationMs);
   }, []);
 
   const runUpdateCheck = useCallback(
@@ -4149,13 +4183,13 @@ export default function App() {
       <div className="h-[100dvh] overflow-hidden android-backdrop text-zinc-100 flex justify-center">
         {/* Centered Android APK Phone Shell */}
         <motion.div
-          initial={false}
+          initial={showSplash && !isLowPower ? { opacity: 0, scale: 0.945 } : false}
           animate={
             showSplash && !isLowPower
-              ? { opacity: 0.18, scale: 0.955, y: 16 }
-              : { opacity: 1, scale: 1, y: 0 }
+              ? { opacity: 0, scale: 0.945 }
+              : { opacity: 1, scale: 1 }
           }
-          transition={isLowPower ? { duration: 0 } : { duration: 0.62, ease: [0.22, 1, 0.36, 1] }}
+          transition={isLowPower ? { duration: 0 } : { duration: 0.56, ease: [0.16, 1, 0.3, 1] }}
           className="w-full max-w-[540px] h-[100dvh] overflow-hidden android-shell flex flex-col relative shadow-[0_0_100px_rgba(0,0,0,0.85)] md:border-x md:border-white/[0.06]"
         >
           {/* Sticky Match or Practice Bar */}
@@ -4277,37 +4311,18 @@ export default function App() {
             </header>
           ) : null}
 
-          {/* Animated Toast Banner */}
-          <AnimatePresence>
-            {toast && (
-              <motion.div
-                key={toast.msg}
-                initial={{ opacity: 0, y: -14, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -10, scale: 0.96 }}
-                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className={`fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none w-[92%] max-w-[440px] ${
-                  match || activePractice
-                    ? 'top-[calc(var(--app-safe-top)+64px)]'
-                    : 'top-[calc(var(--app-safe-top)+12px)]'
-                }`}
-              >
-                <div
-                  className={`px-4 py-2.5 rounded-xl shadow-2xl border text-xs font-bold text-center ${
-                    toast.isError
-                      ? 'bg-rose-950/95 border-rose-500/70 text-rose-100'
-                      : 'bg-[#17171c]/95 accent-border text-white'
-                  }`}
-                >
-                  {toast.msg}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {/* Portal notification toast rendered outside .android-shell */}
+          <ToastBanner
+            toast={toast}
+            hasStickyHeader={Boolean(match || activePractice)}
+            lowPower={isLowPower}
+            onDismiss={dismissToast}
+          />
 
           {/* Main Viewport */}
           <main
-            className={`flex-1 min-h-0 w-full px-3 sm:px-3.5 flex flex-col ${
+            ref={mainScrollRef}
+            className={`flex-1 min-h-0 w-full px-3 sm:px-3.5 flex flex-col overflow-x-clip ${
               match
                 ? 'pt-1.5 pb-[calc(max(var(--app-safe-bottom),6px)+6px)] overflow-hidden'
                 : activePractice
@@ -4315,7 +4330,19 @@ export default function App() {
                   : 'safe-top-gap pb-4 overflow-y-auto overscroll-y-contain'
             }`}
           >
-            <AnimatePresence mode="wait">
+            <AnimatePresence
+              mode="wait"
+              initial={false}
+              custom={tabDir}
+              onExitComplete={() => {
+                if (pendingScrollTopRef.current) {
+                  pendingScrollTopRef.current = false;
+                  if (mainScrollRef.current) {
+                    mainScrollRef.current.scrollTop = 0;
+                  }
+                }
+              }}
+            >
               {match ? (
                 <motion.div
                   key={`match_${match.mode}`}
@@ -4499,10 +4526,25 @@ export default function App() {
               ) : (
                 <motion.div
                   key={activeTab}
-                  initial={{ opacity: 0, x: tabDir * 18, scale: 0.992 }}
-                  animate={{ opacity: 1, x: 0, scale: 1 }}
-                  exit={{ opacity: 0, x: tabDir * -14, scale: 0.992 }}
-                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  custom={tabDir}
+                  variants={{
+                    enter: (dir: 1 | -1) => ({ opacity: 0, x: dir * 24, scale: 0.988 }),
+                    center: {
+                      opacity: 1,
+                      x: 0,
+                      scale: 1,
+                      transition: { duration: 0.26, ease: [0.16, 1, 0.3, 1] },
+                    },
+                    exit: (dir: 1 | -1) => ({
+                      opacity: 0,
+                      x: dir * -20,
+                      scale: 0.988,
+                      transition: { duration: 0.11, ease: [0.4, 0, 1, 1] },
+                    }),
+                  }}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
                   className="flex-1"
                 >
                   {activeTab === 'play' ? (
@@ -4661,6 +4703,7 @@ export default function App() {
                         const prevIdx = NAV_ITEMS.findIndex((n) => n.id === activeTab);
                         const nextIdx = NAV_ITEMS.findIndex((n) => n.id === item.id);
                         setTabDir(nextIdx >= prevIdx ? 1 : -1);
+                        pendingScrollTopRef.current = true;
                         SoundFX.tap();
                         setActiveTab(item.id);
                       }
@@ -4670,15 +4713,23 @@ export default function App() {
                     }`}
                   >
                     {active && (
-                      <motion.span
-                        layoutId="nav-active-bar"
-                        transition={{ type: 'spring', stiffness: 520, damping: 36 }}
-                        className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full accent-bg"
-                      />
+                      <>
+                        <motion.span
+                          layoutId="nav-active-bar"
+                          transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.85 }}
+                          className="absolute top-0 inset-x-4 h-[2.5px] rounded-b-full accent-bg"
+                        />
+                        <motion.span
+                          layoutId="nav-active-glow"
+                          transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.85 }}
+                          className="absolute inset-x-1.5 inset-y-1.5 rounded-xl pointer-events-none opacity-75"
+                          style={{ background: 'var(--accent-soft)' }}
+                        />
+                      </>
                     )}
                     <motion.span
                       animate={{ y: active ? -1.5 : 0, scale: active ? 1.08 : 1 }}
-                      transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                      transition={{ type: 'spring', stiffness: 480, damping: 30 }}
                       className="relative z-10 flex items-center justify-center"
                     >
                       <Icon className="w-[19px] h-[19px]" />
