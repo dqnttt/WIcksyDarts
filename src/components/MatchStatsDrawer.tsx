@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { BarChart3, ChevronDown, ListOrdered, Users } from 'lucide-react';
-import { formatGolfRel, getInitials } from '../engine';
+import { BarChart3, ChevronDown, ListOrdered, Scale, Users } from 'lucide-react';
+import { formatGolfRel, getInitials, isMatchHandicapped } from '../engine';
 import type {
   CricketMatchState,
   ExtraMatchState,
@@ -86,6 +86,14 @@ export const MatchStatsDrawer: React.FC<MatchStatsDrawerProps> = ({
       subtitle={isX01 ? 'Averages, checkouts & leg-by-leg breakdown' : 'In-match breakdown & turn log'}
     >
       <div className="space-y-3.5 max-h-[70vh] flex flex-col">
+        {isMatchHandicapped(match) && (
+          <div className="rounded-xl bg-amber-950/45 border border-amber-400/40 px-3 py-2 flex items-center gap-2 shrink-0">
+            <Scale className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="text-[11px] font-bold text-amber-200 leading-tight">
+              Handicapped match · Excluded from records &amp; stats
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-1 surface-inset p-1 rounded-xl shrink-0">
           <button
             type="button"

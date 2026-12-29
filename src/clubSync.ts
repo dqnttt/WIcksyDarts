@@ -235,6 +235,7 @@ function buildClubMatchEditableFields(item: MatchHistoryItem): Record<string, un
     summary: clampString(item.summary, '', 0, 200),
     date: clampString(item.date, new Date().toLocaleDateString(), 1, 60),
     hasCpu: Boolean(item.hasCpu),
+    hasHandicap: Boolean(item.hasHandicap),
   };
 
   if (item.playerHeatmaps && typeof item.playerHeatmaps === 'object') {

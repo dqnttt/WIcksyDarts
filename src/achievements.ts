@@ -1,4 +1,4 @@
-import { getBermudaVariantFromHistory, getShanghaiVariantFromHistory } from './engine';
+import { getBermudaVariantFromHistory, getShanghaiVariantFromHistory, matchHasHandicap } from './engine';
 import type { MatchHistoryItem, PlayerProfile } from './types';
 
 export type BadgeCategory =
@@ -968,8 +968,9 @@ export function evaluatePlayerBadges(
   player: PlayerProfile,
   history: MatchHistoryItem[]
 ): BadgeStatus[] {
+  const eligibleHistory = history.filter((m) => !matchHasHandicap(m));
   return BADGE_DEFS.map((def) => {
-    const res = def.evaluate(player, history);
+    const res = def.evaluate(player, eligibleHistory);
     const unlocked = res.current >= res.target;
     const progressPct = Math.min(100, Math.max(0, Math.round((res.current / Math.max(1, res.target)) * 100)));
     return {

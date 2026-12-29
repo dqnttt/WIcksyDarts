@@ -1,10 +1,11 @@
 import React from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Pencil, Scale, Trash2 } from 'lucide-react';
 import { getCamdenPlayerTier, isCamdenClassicMatch } from '../camden';
 import { isHeatmapMode } from '../constants';
-import { formatGolfRel } from '../engine';
+import { formatGolfRel, getHistoryHandicapLabel, matchHasHandicap } from '../engine';
 import type { MatchHistoryItem, PlayerProfile } from '../types';
 import { DartboardHeatmap } from './DartboardHeatmap';
+import { HandicapBadge } from './HandicapBadge';
 import { Modal } from './Modal';
 import { ScoreWormChart } from './ScoreWormChart';
 
@@ -476,6 +477,19 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
   >
     {match && (
       <div className="space-y-4">
+        {matchHasHandicap(match) && (
+          <div className="rounded-xl bg-amber-950/45 border border-amber-400/40 px-3 py-2.5 flex items-center gap-2.5">
+            <Scale className="w-4 h-4 text-amber-300 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-amber-300 leading-tight">
+                Handicapped Match
+              </div>
+              <div className="text-[11px] text-amber-200/80 leading-tight mt-0.5">
+                Excluded from records, badges &amp; career stats
+              </div>
+            </div>
+          </div>
+        )}
         <p className="text-xs text-zinc-300">{match.summary}</p>
 
         {((onEdit && (!canEdit || canEdit(match))) ||
@@ -581,6 +595,10 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                     <span className="font-display text-xl font-extrabold uppercase tracking-tight text-white truncate">
                       {pName}
                     </span>
+                    {(() => {
+                      const hcpLabel = getHistoryHandicapLabel(match, pid);
+                      return hcpLabel ? <HandicapBadge compact label={hcpLabel} /> : null;
+                    })()}
                   </div>
                   {isWinner && (
                     <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 shrink-0">

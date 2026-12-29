@@ -765,6 +765,7 @@ export function computeExtraModeStats(
   let dartMatches = 0;
 
   history.forEach((h) => {
+    if (matchHasHandicap(h)) return;
     if (h.mode !== mode) return;
     if (variantFilter === 'shanghai_7' && getShanghaiVariantFromHistory(h) !== '7') return;
     if (variantFilter === 'shanghai_20' && getShanghaiVariantFromHistory(h) !== '20') return;
@@ -1054,6 +1055,7 @@ export function computeHeadToHeadRecord(
   let totalMeetings = 0;
 
   history.forEach((h) => {
+    if (matchHasHandicap(h)) return;
     if (!Array.isArray(h.participantIds)) return;
     if (!h.participantIds.includes(playerA.id) || !h.participantIds.includes(playerB.id)) return;
 
@@ -1103,6 +1105,139 @@ export function matchHasCpu(h: MatchHistoryItem): boolean {
     return true;
   }
   return false;
+}
+
+export function isMatchHandicapped(m: MatchState | null | undefined): boolean {
+  if (!m || !Array.isArray(m.players)) return false;
+  if (m.mode === 'x01') {
+    if (m.camdenClassic) return false;
+    return m.players.some(
+      (p) => typeof p.startScore === 'number' && p.startScore !== m.startScore
+    );
+  }
+  if (m.mode === 'cricket') {
+    return m.players.some(
+      (p) => typeof p.startingMarks === 'number' && p.startingMarks > 0
+    );
+  }
+  if (m.mode === 'golf') {
+    return m.players.some(
+      (p) => typeof p.handicap === 'number' && p.handicap !== 0
+    );
+  }
+  if (m.mode === 'killer') {
+    return m.players.some(
+      (p) => typeof p.startLives === 'number' && p.startLives !== m.startLives
+    );
+  }
+  const baseStart = m.mode === 'clock' ? 1 : m.mode === 'bobs27' ? 27 : 0;
+  return m.players.some(
+    (p) => typeof p.handicapStart === 'number' && p.handicapStart !== baseStart
+  );
+}
+
+export function matchHasHandicap(h: MatchHistoryItem | null | undefined): boolean {
+  if (!h) return false;
+  if (h.hasHandicap === true) return true;
+  if (h.hasHandicap === false) return false;
+
+  const statsList = Object.values(h.perPlayerStats || {}).filter(
+    (ps): ps is Record<string, any> => Boolean(ps && typeof ps === 'object')
+  );
+  // Camden Classic uses intentional 501/251 tiers, not handicaps
+  if (h.camdenClassic || statsList.some((ps) => ps.camdenClassic)) {
+    return false;
+  }
+
+  if (h.mode === 'x01') {
+    const baseStart = Number(h.subMode || h.variant);
+    const startScores = statsList
+      .map((ps) => (typeof ps.startScore === 'number' && Number.isFinite(ps.startScore) ? ps.startScore : null))
+      .filter((n): n is number => n !== null);
+    if (startScores.length > 0) {
+      if (Number.isFinite(baseStart) && baseStart > 0 && startScores.some((s) => s !== baseStart)) {
+        return true;
+      }
+      if (new Set(startScores).size > 1) return true;
+    }
+    if (Array.isArray(h.scoreWormSeries) && h.scoreWormSeries.length > 0) {
+      const wormStarts = h.scoreWormSeries
+        .map((s) => (Array.isArray(s.scoreHistory) && typeof s.scoreHistory[0] === 'number' ? s.scoreHistory[0] : null))
+        .filter((n): n is number => n !== null);
+      if (wormStarts.length > 0) {
+        if (Number.isFinite(baseStart) && baseStart > 0 && wormStarts.some((s) => s !== baseStart)) {
+          return true;
+        }
+        if (new Set(wormStarts).size > 1) return true;
+      }
+    }
+    return false;
+  }
+
+  if (h.mode === 'cricket') {
+    return statsList.some((ps) => typeof ps.startingMarks === 'number' && ps.startingMarks > 0);
+  }
+
+  if (h.mode === 'golf') {
+    return statsList.some((ps) => typeof ps.handicap === 'number' && ps.handicap !== 0);
+  }
+
+  if (h.mode === 'killer') {
+    const startLivesList = statsList
+      .map((ps) => (typeof ps.startLives === 'number' && Number.isFinite(ps.startLives) ? ps.startLives : null))
+      .filter((n): n is number => n !== null);
+    return new Set(startLivesList).size > 1;
+  }
+
+  const baseStart = h.mode === 'clock' ? 1 : h.mode === 'bobs27' ? 27 : 0;
+  if (statsList.some((ps) => typeof ps.handicapStart === 'number' && ps.handicapStart !== baseStart)) {
+    return true;
+  }
+  if ((h.mode === 'shanghai' || h.mode === 'bermuda') && Array.isArray(h.scoreWormSeries)) {
+    return h.scoreWormSeries.some(
+      (s) => Array.isArray(s.scoreHistory) && typeof s.scoreHistory[0] === 'number' && s.scoreHistory[0] !== 0
+    );
+  }
+  return false;
+}
+
+export function getHistoryHandicapLabel(h: MatchHistoryItem, playerId: string): string | null {
+  const ps = h.perPlayerStats?.[playerId];
+  if (!ps || typeof ps !== 'object') return null;
+  if (h.mode === 'x01') {
+    const baseStart = Number(h.subMode || h.variant);
+    if (typeof ps.startScore === 'number' && Number.isFinite(baseStart) && baseStart > 0 && ps.startScore !== baseStart) {
+      return `Start ${ps.startScore}`;
+    }
+  } else if (h.mode === 'cricket') {
+    if (typeof ps.startingMarks === 'number' && ps.startingMarks > 0) {
+      return `+${ps.startingMarks} mark${ps.startingMarks === 1 ? '' : 's'}`;
+    }
+  } else if (h.mode === 'golf') {
+    if (typeof ps.handicap === 'number' && ps.handicap !== 0) {
+      return `${ps.handicap > 0 ? '+' : ''}${ps.handicap} hcp`;
+    }
+  } else if (h.mode === 'killer') {
+    if (typeof ps.startLives === 'number' && ps.startLives > 0) {
+      const livesList = Object.values(h.perPlayerStats || {})
+        .map((x: any) => (typeof x?.startLives === 'number' ? x.startLives : null))
+        .filter((n): n is number => n !== null);
+      if (new Set(livesList).size > 1) {
+        return `${ps.startLives} lives`;
+      }
+    }
+  } else if (h.mode === 'clock') {
+    if (typeof ps.handicapStart === 'number' && ps.handicapStart !== 1) {
+      return `Start #${ps.handicapStart}`;
+    }
+  } else if (h.mode === 'bobs27') {
+    if (typeof ps.handicapStart === 'number' && ps.handicapStart !== 27) {
+      return `Start ${ps.handicapStart}`;
+    }
+  } else if (typeof ps.handicapStart === 'number' && ps.handicapStart !== 0) {
+    return `${ps.handicapStart > 0 ? '+' : ''}${ps.handicapStart} start`;
+  }
+  return null;
 }
 
 function accumulateMatchIntoVirtualPlayer(
@@ -1219,6 +1354,7 @@ export function buildVirtualPlayerFromHistory(
   };
 
   history.forEach((h) => {
+    if (matchHasHandicap(h)) return;
     if (!Array.isArray(h.participantIds) || !h.participantIds.includes(basePlayer.id)) return;
     accumulateMatchIntoVirtualPlayer(virtual, h, basePlayer.id);
   });
@@ -1249,6 +1385,7 @@ export function buildAllVirtualPlayersFromHistory(
   }
   for (let i = 0; i < history.length; i++) {
     const h = history[i];
+    if (matchHasHandicap(h)) continue;
     const pids = h.participantIds;
     if (!Array.isArray(pids)) continue;
     for (let j = 0; j < pids.length; j++) {
@@ -1280,6 +1417,7 @@ export function buildVirtualHeadToHeadPlayer(
   };
 
   history.forEach((h) => {
+    if (matchHasHandicap(h)) return;
     if (!Array.isArray(h.participantIds)) return;
     if (!h.participantIds.includes(basePlayer.id) || !h.participantIds.includes(opponentId)) return;
     accumulateMatchIntoVirtualPlayer(virtual, h, basePlayer.id);

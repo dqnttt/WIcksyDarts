@@ -9,6 +9,7 @@ import {
   Download,
   RotateCcw,
   Save,
+  Scale,
   Settings,
   Trophy,
   Users,
@@ -58,6 +59,7 @@ import { getNewlyUnlockedBadges } from './achievements';
 import { type DartImpactKind, normalizeAnnouncerVoice, SoundFX, VoiceCaller } from './audio';
 import { ALL_DOUBLE_OPTIONS } from './checkouts';
 import { CelebrationBurst, CelebrationOverlay } from './components/CelebrationOverlay';
+import { HandicapBadge } from './components/HandicapBadge';
 import { LaunchSplash } from './components/LaunchSplash';
 import { MatchView } from './components/MatchView';
 import { Modal } from './components/Modal';
@@ -138,6 +140,7 @@ import {
 import {
   advanceTournamentWithWinner,
   buildAllVirtualPlayersFromHistory,
+  buildVirtualPlayerFromHistory,
   createMatchState,
   createTournament,
   formatGolfRel,
@@ -145,6 +148,8 @@ import {
   getGolfActivePlayers,
   getHeatmapModeLabel,
   getSavedGameLabel,
+  isMatchHandicapped,
+  matchHasHandicap,
   mergeHitMaps,
   recordDartToHitMap,
 } from './engine';
@@ -304,6 +309,16 @@ export default function App() {
   const [showSplash, setShowSplash] = useState<boolean>(
     () => !isTvStandalone && !initialRef.current?.settings.lowPowerMode
   );
+  const [splashRevealing, setSplashRevealing] = useState<boolean>(
+    () => isTvStandalone || Boolean(initialRef.current?.settings.lowPowerMode)
+  );
+  const handleSplashExitStart = useCallback(() => {
+    setSplashRevealing(true);
+  }, []);
+  const handleSplashComplete = useCallback(() => {
+    setSplashRevealing(true);
+    setShowSplash(false);
+  }, []);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [otaUpdating, setOtaUpdating] = useState(false);
   const [otaProgress, setOtaProgress] = useState(0);
@@ -1333,6 +1348,7 @@ export default function App() {
       const prevHistory = historyRef.current;
       const prevTournament = tournamentRef.current;
       const wasTeamMode = Boolean(finishedMatch.players.some((pl) => pl.teamMembers?.length));
+      const hasHandicap = isMatchHandicapped(finishedMatch);
       const newBadges: Array<{ playerName: string; title: string; tier: string }> = [];
       let hasNextTournamentMatch = false;
 
@@ -1344,8 +1360,11 @@ export default function App() {
         persistActiveMatch(null);
 
         // Update player career stats (handles both individual players & 2v2 shared teams)
+        // Handicapped matches are excluded from career stats, heatmaps, records, and badges.
         const playerHeatmapsSnapshot: Record<string, any> = {};
-        const nextPlayers = playersRef.current.map((p) => {
+        const nextPlayers = hasHandicap
+          ? prevPlayers
+          : playersRef.current.map((p) => {
           const directMp = finishedMatch.players.find((pl) => pl.id === p.id);
           const teamMp = !directMp
             ? finishedMatch.players.find((pl) =>
@@ -1407,7 +1426,7 @@ export default function App() {
           return clone;
         });
         const clubModeNow = isClubModeRef.current && Boolean(activeClubIdRef.current);
-        if (!clubModeNow) {
+        if (!clubModeNow && !hasHandicap) {
           setPlayers(nextPlayers);
           persistPlayers(nextPlayers);
         }
@@ -1485,6 +1504,7 @@ export default function App() {
           hasCpu: finishedMatch.players.some(
             (pl) => pl.isCpu || Boolean(pl.teamMembers?.some((tm) => tm.isCpu))
           ),
+          hasHandicap,
           date: new Date().toLocaleDateString(undefined, {
             month: 'short',
             day: 'numeric',
@@ -1603,15 +1623,17 @@ export default function App() {
 
         lastFinishRollbackRef.current = rollbackRecord;
 
-        // Compute newly unlocked achievement badges across human participants
-        nextPlayers.forEach((afterP) => {
-          const beforeP = prevPlayers.find((bp) => bp.id === afterP.id);
-          if (!beforeP) return;
-          const earned = getNewlyUnlockedBadges(beforeP, afterP, prevHistory, nextHistory);
-          earned.forEach((b) => {
-            newBadges.push({ playerName: afterP.name, title: b.title, tier: b.tier });
+        // Compute newly unlocked achievement badges across human participants (never for handicapped matches)
+        if (!hasHandicap) {
+          nextPlayers.forEach((afterP) => {
+            const beforeP = prevPlayers.find((bp) => bp.id === afterP.id);
+            if (!beforeP) return;
+            const earned = getNewlyUnlockedBadges(beforeP, afterP, prevHistory, nextHistory);
+            earned.forEach((b) => {
+              newBadges.push({ playerName: afterP.name, title: b.title, tier: b.tier });
+            });
           });
-        });
+        }
       }
 
       const finishedState: MatchState = { ...finishedMatch, _finished: true };
@@ -1642,6 +1664,7 @@ export default function App() {
                     : [pl.id]
               ),
         wasTeamMode,
+        hasHandicap,
       });
     },
     [consumeFeedbackAsEvent, showToast]
@@ -1969,7 +1992,9 @@ export default function App() {
                   camdenSingleOutDart: mp.camdenSingleOutDart || '',
                   camdenFinishDart: isW ? winLabel : '',
                 }
-              : {}),
+              : typeof mp.startScore === 'number' && mp.startScore !== next.startScore
+                ? { startScore: mp.startScore }
+                : {}),
             ...(mp.hitMap ? { heatmap: JSON.parse(JSON.stringify(mp.hitMap)) } : {}),
           };
         });
@@ -2389,6 +2414,9 @@ export default function App() {
             dartsThrown: mp.darts,
             targetsClosed: next.targets.filter((t) => mp.marks[t] >= 3).length,
             marks: { ...mp.marks },
+            ...(typeof mp.startingMarks === 'number' && mp.startingMarks > 0
+              ? { startingMarks: mp.startingMarks }
+              : {}),
           };
         });
 
@@ -2584,6 +2612,9 @@ export default function App() {
           birdies,
           pars,
           doubleBogeys,
+          ...(typeof mp.handicap === 'number' && mp.handicap !== 0
+            ? { handicap: mp.handicap }
+            : {}),
         };
       });
 
@@ -2777,7 +2808,7 @@ export default function App() {
             eliminations: mp.eliminations,
             targetNum: mp.targetNum,
             livesLeft: mp.lives,
-            startLives: next.startLives,
+            startLives: mp.startLives ?? next.startLives,
             wasKiller: mp.isKiller,
           };
         });
@@ -2897,6 +2928,7 @@ export default function App() {
           targetsClosed: mp.targetsClosed || 0,
           bestRound,
           worstRound,
+          ...(typeof mp.handicapStart === 'number' ? { handicapStart: mp.handicapStart } : {}),
         };
       });
       const worm =
@@ -3629,9 +3661,30 @@ export default function App() {
       setHistory(nextHistory);
       persistHistory(nextHistory);
 
+      const wasHandicapped = matchHasHandicap(original);
+      const nowHandicapped = matchHasHandicap(updated);
+
+      if (wasHandicapped && nowHandicapped) {
+        SoundFX.tap();
+        showToast('Match updated');
+        return;
+      }
+
       const oldParticipants = new Set(original.participantIds || []);
       const newParticipants = new Set(updated.participantIds || []);
       const winnerChanged = original.winnerId !== updated.winnerId;
+
+      if (wasHandicapped !== nowHandicapped) {
+        const affected = new Set([...oldParticipants, ...newParticipants]);
+        const rebuiltPlayers = players.map((p) =>
+          affected.has(p.id) ? buildVirtualPlayerFromHistory(p, nextHistory) : p
+        );
+        setPlayers(rebuiltPlayers);
+        persistPlayers(rebuiltPlayers);
+        SoundFX.tap();
+        showToast('Match updated');
+        return;
+      }
 
       const updatedPlayers = players.map((p) => {
         const wasIn = oldParticipants.has(p.id);
@@ -4175,21 +4228,29 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={isLowPower ? 'always' : 'user'}>
-      <AnimatePresence>
-        {showSplash && !isLowPower && <LaunchSplash onComplete={() => setShowSplash(false)} />}
-      </AnimatePresence>
+      {showSplash && !isLowPower && (
+        <LaunchSplash
+          key="launch-splash"
+          onExitStart={handleSplashExitStart}
+          onComplete={handleSplashComplete}
+        />
+      )}
       {/* Full-viewport center-screen celebration bursts (mounted outside transformed shell) */}
       <CelebrationOverlay burst={burst} lowPower={isLowPower} />
       <div className="h-[100dvh] overflow-hidden android-backdrop text-zinc-100 flex justify-center">
         {/* Centered Android APK Phone Shell */}
         <motion.div
-          initial={showSplash && !isLowPower ? { opacity: 0, scale: 0.945 } : false}
+          initial={showSplash && !isLowPower ? { opacity: 0, scale: 0.88 } : false}
           animate={
-            showSplash && !isLowPower
-              ? { opacity: 0, scale: 0.945 }
+            showSplash && !splashRevealing && !isLowPower
+              ? { opacity: 0, scale: 0.88 }
               : { opacity: 1, scale: 1 }
           }
-          transition={isLowPower ? { duration: 0 } : { duration: 0.56, ease: [0.16, 1, 0.3, 1] }}
+          transition={
+            isLowPower
+              ? { duration: 0 }
+              : { duration: 0.68, delay: splashRevealing && showSplash ? 0.06 : 0, ease: [0.22, 1, 0.36, 1] }
+          }
           className="w-full max-w-[540px] h-[100dvh] overflow-hidden android-shell flex flex-col relative shadow-[0_0_100px_rgba(0,0,0,0.85)] md:border-x md:border-white/[0.06]"
         >
           {/* Sticky Match or Practice Bar */}
@@ -4201,6 +4262,7 @@ export default function App() {
                   <span className="font-display text-[22px] sm:text-[25px] font-black uppercase tracking-tight text-white truncate whitespace-nowrap leading-none">
                     {matchHeaderLabel}
                   </span>
+                  {isMatchHandicapped(match) && <HandicapBadge compact />}
                 </div>
 
                 <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -4984,6 +5046,19 @@ export default function App() {
               </h3>
               <p className="text-xs text-zinc-300 mt-1">{victory.summaryText}</p>
             </motion.div>
+            {victory.hasHandicap && (
+              <div className="rounded-xl bg-amber-950/45 border border-amber-400/40 px-3 py-2.5 flex items-center justify-center gap-2 text-left">
+                <Scale className="w-4 h-4 text-amber-300 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-amber-300 leading-tight">
+                    Handicapped Match
+                  </div>
+                  <div className="text-[11px] text-amber-200/80 leading-tight mt-0.5">
+                    Not counted toward records, badges, or career stats
+                  </div>
+                </div>
+              </div>
+            )}
             {victory.newBadges && victory.newBadges.length > 0 && (
               <div className="bg-amber-950/35 border border-amber-500/40 rounded-2xl p-3 text-left space-y-1.5">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">

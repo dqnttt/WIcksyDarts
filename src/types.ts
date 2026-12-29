@@ -248,6 +248,7 @@ export interface MatchHistoryItem {
   summary: string;
   date: string;
   hasCpu?: boolean;
+  hasHandicap?: boolean;
   camdenClassic?: boolean;
   camdenYear?: number;
   camdenBull25Allowed?: boolean;
@@ -525,6 +526,7 @@ export interface MatchVictoryPayload {
   lastMode?: GameMode;
   playerOrderIds?: string[];
   wasTeamMode?: boolean;
+  hasHandicap?: boolean;
 }
 
 export interface TvCelebrationPayload {

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeftRight, Bot, Crown, Flame, RotateCcw, TrendingUp } from 'lucide-react';
+import { ArrowLeftRight, Bot, Crown, Flame, RotateCcw, Scale, TrendingUp } from 'lucide-react';
 import { X01_VARIANTS } from '../constants';
 import {
   buildVirtualHeadToHeadPlayer,
@@ -10,6 +10,7 @@ import {
   getInitials,
   getModeDisplayLabel,
   matchHasCpu,
+  matchHasHandicap,
 } from '../engine';
 import type { HeatmapFilterMode, MatchHistoryItem, PlayerProfile } from '../types';
 import type { PlayerPracticeBests, PracticeSessionRecord } from '../practice';
@@ -150,24 +151,31 @@ export const StatsView: React.FC<StatsViewProps> = ({
     });
   };
 
-  const cpuMatchCount = useMemo(
-    () => history.filter((h) => matchHasCpu(h)).length,
+  const eligibleHistory = useMemo(
+    () => history.filter((h) => !matchHasHandicap(h)),
     [history]
   );
 
-  const nonCpuMatchCount = history.length - cpuMatchCount;
+  const handicappedMatchCount = history.length - eligibleHistory.length;
+
+  const cpuMatchCount = useMemo(
+    () => eligibleHistory.filter((h) => matchHasCpu(h)).length,
+    [eligibleHistory]
+  );
+
+  const nonCpuMatchCount = eligibleHistory.length - cpuMatchCount;
 
   const effectiveHistory = useMemo(
-    () => (includeCpu ? history : history.filter((h) => !matchHasCpu(h))),
-    [history, includeCpu]
+    () => (includeCpu ? eligibleHistory : eligibleHistory.filter((h) => !matchHasCpu(h))),
+    [eligibleHistory, includeCpu]
   );
 
   const effectivePlayers = useMemo(
     () =>
-      includeCpu
+      includeCpu && handicappedMatchCount === 0
         ? players
         : players.map((p) => buildVirtualPlayerFromHistory(p, effectiveHistory)),
-    [players, includeCpu, effectiveHistory]
+    [players, includeCpu, handicappedMatchCount, effectiveHistory]
   );
 
   const activeParentMode = getParentMode(gameFilter);
@@ -356,7 +364,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
               />
             )}
             <span className="relative z-10">All Matches</span>
-            <span className="font-mono-stat text-[11px] opacity-85 relative z-10">({history.length})</span>
+            <span className="font-mono-stat text-[11px] opacity-85 relative z-10">({eligibleHistory.length})</span>
           </button>
           <button
             type="button"
@@ -383,12 +391,20 @@ export const StatsView: React.FC<StatsViewProps> = ({
         <div className="text-[11px] text-zinc-400 px-1 flex items-center justify-between gap-2">
           <span>
             {includeCpu
-              ? 'Includes every match played (CPU + human)'
+              ? 'Includes every standard match (CPU + human)'
               : cpuMatchCount > 0
                 ? `Hiding ${cpuMatchCount} match${cpuMatchCount === 1 ? '' : 'es'} played with CPU`
                 : 'Showing only matches without CPU bots'}
           </span>
         </div>
+        {handicappedMatchCount > 0 && (
+          <div className="text-[11px] text-amber-300/90 px-1 inline-flex items-center gap-1.5">
+            <Scale className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {handicappedMatchCount} handicapped {handicappedMatchCount === 1 ? 'match' : 'matches'} excluded from stats &amp; records
+            </span>
+          </div>
+        )}
       </div>
       )}
 
@@ -496,7 +512,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         />
       ) : viewMode === 'records' ? (
         <RecordsWall
-          players={players}
+          players={effectivePlayers}
           history={history}
           practiceSessions={practiceSessions}
           practiceBestsByPlayer={practiceBestsByPlayer}

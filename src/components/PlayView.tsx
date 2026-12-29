@@ -6,6 +6,7 @@ import {
   Crown,
   Play,
   Plus,
+  Scale,
   Shuffle,
   SlidersHorizontal,
   Target,
@@ -22,9 +23,10 @@ import {
   EXTRA_MODES,
   X01_VARIANTS,
 } from '../constants';
-import { createCpuPlayerObject } from '../engine';
+import { createCpuPlayerObject, isMatchHandicapped } from '../engine';
 import { getCpuBadgeForMode } from '../cpu';
 import type { ActivePracticeConfig, PracticeStore } from '../practice';
+import { HandicapBadge } from './HandicapBadge';
 import { PracticeHub } from './PracticeHub';
 import type {
   CpuDifficultyId,
@@ -450,7 +452,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 className="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-0"
               >
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-white truncate">{sg.label}</div>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-sm font-bold text-white truncate">{sg.label}</span>
+                    {isMatchHandicapped(sg.matchData) && <HandicapBadge compact />}
+                  </div>
                   <div className="text-xs text-zinc-400 truncate mt-0.5">
                     {sg.playersLabel} · {sg.savedAt}
                   </div>
@@ -1206,12 +1211,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
               className="w-full flex items-center justify-between gap-2 text-left min-h-[36px]"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <SlidersHorizontal className="w-4 h-4 accent-text shrink-0" />
+                <SlidersHorizontal className={`w-4 h-4 shrink-0 ${activeHandicapCount > 0 ? 'text-amber-300' : 'accent-text'}`} />
                 <span className="text-xs font-bold text-white">Handicaps</span>
                 {activeHandicapCount > 0 && (
-                  <span className="text-[10px] font-bold accent-text font-mono-stat">
-                    {activeHandicapCount} set
-                  </span>
+                  <HandicapBadge compact label={`${activeHandicapCount} set`} />
                 )}
               </div>
               {handicapsOpen ? (
@@ -1539,6 +1542,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     {setup.mode === 'bermuda' && 'Give a starting points cushion before Round 1.'}
                     {setup.mode === 'scram' && 'Give a starting points head start in Scram.'}
                   </p>
+                  {activeHandicapCount > 0 && (
+                    <div className="rounded-lg bg-amber-950/40 border border-amber-400/35 px-2.5 py-2 flex items-center gap-2 text-[11px] text-amber-200">
+                      <Scale className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>Handicapped matches won&apos;t count toward records, badges, or stats.</span>
+                    </div>
+                  )}
                   {activeHandicapCount > 0 && (
                     <button
                       type="button"

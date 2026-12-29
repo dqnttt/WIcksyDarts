@@ -208,6 +208,9 @@
         "hasCpu": {
           "type": "boolean"
         },
+        "hasHandicap": {
+          "type": "boolean"
+        },
         "recordedByUid": {
           "type": "string",
           "minLength": 1,

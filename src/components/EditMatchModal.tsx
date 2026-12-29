@@ -13,7 +13,8 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { formatGolfRel, getInitials } from '../engine';
+import { formatGolfRel, getInitials, matchHasHandicap } from '../engine';
+import { HandicapBadge } from './HandicapBadge';
 import {
   CRICKET_TARGETS,
   MODE_STAT_FIELDS,
@@ -110,6 +111,7 @@ export const EditMatchModal: React.FC<EditMatchModalProps> = ({
   const [dateIso, setDateIso] = useState('');
   const [summary, setSummary] = useState('');
   const [hasCpu, setHasCpu] = useState(false);
+  const [hasHandicap, setHasHandicap] = useState(false);
   const [slots, setSlots] = useState<EditablePlayerSlot[]>([]);
   const [legs, setLegs] = useState<EditableLegData[]>([]);
   const [rounds, setRounds] = useState<Array<Record<string, EditableRoundTurn>>>([]);
@@ -140,6 +142,7 @@ export const EditMatchModal: React.FC<EditMatchModalProps> = ({
     setDateIso(toDateInputValue(match.timestamp));
     setSummary(match.summary || '');
     setHasCpu(Boolean(match.hasCpu));
+    setHasHandicap(matchHasHandicap(match));
     setErrorMsg('');
     setActiveView('board');
     setActiveLegIdx(0);
@@ -815,6 +818,7 @@ export const EditMatchModal: React.FC<EditMatchModalProps> = ({
       timestamp: nextTimestamp,
       summary: cleanSummary,
       hasCpu,
+      hasHandicap,
       winnerId: winnerSlot.playerId.trim().slice(0, 80),
       winnerName: (winnerSlot.name.trim() || 'Winner').slice(0, 60),
       participantIds: slots.map((s) => s.playerId.trim().slice(0, 80)),
@@ -878,8 +882,9 @@ export const EditMatchModal: React.FC<EditMatchModalProps> = ({
             <h2 className="font-display text-base sm:text-xl font-black uppercase tracking-tight text-white truncate leading-none">
               {title || match.title}
             </h2>
-            <div className="text-[10px] font-bold uppercase tracking-wider accent-text mt-0.5 truncate">
-              Edit Match · {roundBadgeLabel}
+            <div className="text-[10px] font-bold uppercase tracking-wider accent-text mt-0.5 truncate flex items-center gap-1.5">
+              <span>Edit Match · {roundBadgeLabel}</span>
+              {hasHandicap && <HandicapBadge compact />}
             </div>
           </div>
         </div>
@@ -995,6 +1000,18 @@ export const EditMatchModal: React.FC<EditMatchModalProps> = ({
                 checked={hasCpu}
                 onChange={(e) => setHasCpu(e.target.checked)}
                 className="w-4 h-4 accent-emerald-400 rounded"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-xl bg-amber-950/25 border border-amber-400/25 px-3 py-2.5 cursor-pointer select-none">
+              <div>
+                <div className="text-xs font-semibold text-amber-200">Handicapped match</div>
+                <div className="text-[10px] text-amber-200/70">Excluded from records, badges &amp; stats</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={hasHandicap}
+                onChange={(e) => setHasHandicap(e.target.checked)}
+                className="w-4 h-4 accent-amber-400 rounded shrink-0"
               />
             </label>
           </section>

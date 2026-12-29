@@ -2,6 +2,7 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Crown, ChevronRight, Flame, Pencil, Plus, Target, Timer, Trash2, TrendingUp, Trophy } from 'lucide-react';
 import { isCamdenClassicMatch } from '../camden';
+import { matchHasHandicap } from '../engine';
 import {
   buildPracticeHeatmap,
   getPlayerColorPalette,
@@ -11,6 +12,7 @@ import {
 import type { MatchHistoryItem, PlayerProfile } from '../types';
 import { DartboardHeatmap } from './DartboardHeatmap';
 import { EditMatchModal } from './EditMatchModal';
+import { HandicapBadge } from './HandicapBadge';
 import { MatchDetailModal } from './MatchDetailModal';
 import { Modal } from './Modal';
 import { PracticeDetailModal } from './PracticeDetailModal';
@@ -41,12 +43,16 @@ const HistoryMatchRow = memo<{
   onSelect: (id: string) => void;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
-}>(({ item, idx, showEdit, showDelete, onSelect, onEdit, onDelete }) => (
+}>(({ item, idx, showEdit, showDelete, onSelect, onEdit, onDelete }) => {
+  const isHandicapped = matchHasHandicap(item);
+  return (
   <motion.div
     initial={{ opacity: 0, y: 6 }}
     animate={{ opacity: 1, y: 0 }}
     transition={{ delay: Math.min(0.24, idx * 0.025) }}
-    className="w-full p-4 space-y-2.5 hover:bg-white/[0.02] transition-colors"
+    className={`w-full p-4 space-y-2.5 hover:bg-white/[0.02] transition-colors ${
+      isHandicapped ? 'border-l-2 border-l-amber-400/70 bg-amber-950/[0.08]' : ''
+    }`}
   >
     <button
       type="button"
@@ -54,7 +60,10 @@ const HistoryMatchRow = memo<{
       className="w-full text-left space-y-2 active:opacity-80 transition-opacity"
     >
       <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-        <span className="font-bold accent-text truncate">{item.title}</span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-bold accent-text truncate">{item.title}</span>
+          {isHandicapped && <HandicapBadge compact />}
+        </div>
         <span className="font-mono-stat shrink-0">{item.date}</span>
       </div>
 
@@ -125,7 +134,8 @@ const HistoryMatchRow = memo<{
       </div>
     )}
   </motion.div>
-));
+  );
+});
 
 const HistoryPracticeRow = memo<{
   rec: PracticeSessionRecord;

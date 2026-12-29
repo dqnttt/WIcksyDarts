@@ -8,6 +8,7 @@ import {
   getBermudaVariantFromHistory,
   getModeDisplayLabel,
   getShanghaiVariantFromHistory,
+  matchHasHandicap,
 } from '../engine';
 import {
   SCORING_DRILL_PRESETS,
@@ -110,6 +111,12 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
   const [selectedMatch, setSelectedMatch] = useState<MatchHistoryItem | null>(null);
   const [selectedPractice, setSelectedPractice] = useState<PracticeSessionRecord | null>(null);
 
+  const eligibleHistory = useMemo(
+    () => history.filter((h) => !matchHasHandicap(h)),
+    [history]
+  );
+  const excludedHandicapCount = history.length - eligibleHistory.length;
+
   const sections = useMemo<RecordSection[]>(() => {
     const byId = new Map(players.map((p) => [p.id, p]));
     const validIds = new Set(players.map((p) => p.id));
@@ -126,7 +133,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
         if (Number.isFinite(num) && num > 0) x01VariantSet.add(num);
       });
     });
-    history.forEach((h) => {
+    eligibleHistory.forEach((h) => {
       const v = getX01VariantFromHistory(h);
       if (v) x01VariantSet.add(v);
     });
@@ -185,7 +192,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
         }
       });
 
-      const variantHistory = history.filter((h) => getX01VariantFromHistory(h) === variant);
+      const variantHistory = eligibleHistory.filter((h) => getX01VariantFromHistory(h) === variant);
       variantHistory.forEach((h) => {
         const dateTag = h.date.split(',')[0] || h.date;
         const detail = `${h.title} · ${dateTag}`;
@@ -348,7 +355,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
         }
       });
 
-      const crHistory = history.filter((h) => h.mode === 'cricket');
+      const crHistory = eligibleHistory.filter((h) => h.mode === 'cricket');
       crHistory.forEach((h) => {
         const dateTag = h.date.split(',')[0] || h.date;
         Object.entries(h.perPlayerStats || {}).forEach(([pid, ps]) => {
@@ -403,7 +410,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
         }
       });
 
-      const golfHistory = history.filter((h) => h.mode === 'golf');
+      const golfHistory = eligibleHistory.filter((h) => h.mode === 'golf');
       golfHistory.forEach((h) => {
         const dateTag = h.date.split(',')[0] || h.date;
         Object.entries(h.perPlayerStats || {}).forEach(([pid, ps]) => {
@@ -441,7 +448,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
     // 4. Killer
     if (gameFilter === 'all' || gameFilter === 'killer') {
       const b: { kills: HolderEntry | null; elims: HolderEntry | null } = { kills: null, elims: null };
-      const kHistory = history.filter((h) => h.mode === 'killer');
+      const kHistory = eligibleHistory.filter((h) => h.mode === 'killer');
       kHistory.forEach((h) => {
         const dateTag = h.date.split(',')[0] || h.date;
         Object.entries(h.perPlayerStats || {}).forEach(([pid, ps]) => {
@@ -538,7 +545,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
 
     extraModes.forEach((em) => {
       if (gameFilter !== 'all' && gameFilter !== em.id && gameFilter !== em.parentId) return;
-      const modeHist = history.filter(em.matchFn);
+      const modeHist = eligibleHistory.filter(em.matchFn);
       let top: HolderEntry | null = null;
 
       modeHist.forEach((h) => {
@@ -917,7 +924,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
 
     // 7. Overall club win streak (only on 'all' view)
     if (gameFilter === 'all') {
-      const clubStreak = computeStreaks(history, validIds);
+      const clubStreak = computeStreaks(eligibleHistory, validIds);
       if (clubStreak) {
         result.unshift({
           id: 'club',
@@ -937,7 +944,7 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
     }
 
     return result;
-  }, [players, history, practiceSessions, practiceBestsByPlayer, gameFilter]);
+  }, [players, eligibleHistory, practiceSessions, practiceBestsByPlayer, gameFilter]);
 
   const totalRecords = sections.reduce((sum, s) => sum + s.cards.length, 0);
 
@@ -955,19 +962,26 @@ export const RecordsWall: React.FC<RecordsWallProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="surface-card rounded-2xl p-3.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Trophy className="w-4 h-4 text-amber-400" />
-          <span className="text-xs font-bold text-white">
-            {gameFilter === 'all'
-              ? 'Records by Game Mode'
-              : `${getModeDisplayLabel(gameFilter)} Records`}
+      <div className="surface-card rounded-2xl p-3.5 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-4 h-4 text-amber-400" />
+            <span className="text-xs font-bold text-white">
+              {gameFilter === 'all'
+                ? 'Records by Game Mode'
+                : `${getModeDisplayLabel(gameFilter)} Records`}
+            </span>
+          </div>
+          <span className="font-mono-stat text-[11px] text-zinc-400 inline-flex items-center gap-1">
+            <Flame className="w-3.5 h-3.5 accent-text" />
+            {totalRecords} held
           </span>
         </div>
-        <span className="font-mono-stat text-[11px] text-zinc-400 inline-flex items-center gap-1">
-          <Flame className="w-3.5 h-3.5 accent-text" />
-          {totalRecords} held
-        </span>
+        {excludedHandicapCount > 0 && (
+          <div className="text-[11px] text-amber-300/85">
+            {excludedHandicapCount} handicapped {excludedHandicapCount === 1 ? 'match' : 'matches'} excluded from records
+          </div>
+        )}
       </div>
 
       {sections.map((section) => (

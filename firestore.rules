@@ -92,7 +92,7 @@ service cloud.firestore {
           'winnerId', 'winnerName', 'participantIds', 'scoreboard',
           'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
           'turnHistory', 'legHistory',
-          'summary', 'date', 'hasCpu', 'recordedByUid', 'createdAt', 'updatedAt'
+          'summary', 'date', 'hasCpu', 'hasHandicap', 'recordedByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_-]+$') &&
         data.timestamp is number &&
@@ -112,6 +112,7 @@ service cloud.firestore {
         data.summary is string && data.summary.size() <= 200 &&
         data.date is string && data.date.size() >= 1 && data.date.size() <= 60 &&
         (!('hasCpu' in data) || data.hasCpu is bool) &&
+        (!('hasHandicap' in data) || data.hasHandicap is bool) &&
         data.recordedByUid is string && data.recordedByUid.size() >= 1 && data.recordedByUid.size() <= 128 && data.recordedByUid.matches('^[a-zA-Z0-9_-]+$') &&
         data.createdAt is timestamp &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -279,7 +280,7 @@ service cloud.firestore {
             'winnerId', 'winnerName', 'participantIds', 'scoreboard',
             'perPlayerStats', 'playerHeatmaps', 'scoreWormSeries',
             'turnHistory', 'legHistory',
-            'summary', 'date', 'hasCpu', 'updatedAt'
+            'summary', 'date', 'hasCpu', 'hasHandicap', 'updatedAt'
           ]) &&
           clubExists(clubId);
         allow delete: if isValidClubCode(clubId) &&
