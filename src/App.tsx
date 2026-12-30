@@ -767,7 +767,7 @@ export default function App() {
         if (pendingFeedbackRef.current) {
           pendingFeedbackRef.current.voiceText = 'Bed and breakfast!';
           pendingFeedbackRef.current.voicePriority = 'normal';
-          pendingFeedbackRef.current.voiceClipKey = null;
+          pendingFeedbackRef.current.voiceClipKey = 'bed_and_breakfast';
         }
         return;
       }

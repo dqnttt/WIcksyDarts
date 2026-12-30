@@ -138,6 +138,7 @@ function resolveFallbackClipKeyFromText(text: string, provided?: unknown): strin
   if (norm === 'one hundred and eighty! game shot, and the match!') return 'test';
   if (norm === 'one hundred and eighty!' || norm === '180!') return 'score_180';
   if (norm === 'no score!' || norm === 'no score') return 'no_score';
+  if (norm === 'bed and breakfast!' || norm === 'bed and breakfast') return 'bed_and_breakfast';
   if (norm === 'bullseye!') return 'bullseye';
   const tripleMatch = norm.match(/^triple\s+(1[5-9]|20)!?$/);
   if (tripleMatch) return `triple_${tripleMatch[1]}`;

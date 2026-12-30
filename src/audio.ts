@@ -764,6 +764,7 @@ function resolveExactClipKey(text: string): string | null {
   if (norm === 'shanghai!') return 'shanghai';
   if (norm === 'all closed! switch roles!') return 'all_closed';
   if (norm === 'halved!') return 'halved';
+  if (norm === 'bed and breakfast!' || norm === 'bed and breakfast') return 'bed_and_breakfast';
   const minusMatch = norm.match(/^minus\s+(\d+)!?$/);
   if (minusMatch) {
     const val = Number(minusMatch[1]);
@@ -1290,7 +1291,7 @@ class VoiceCallerEngine {
   }
 
   announceBedAndBreakfast(): void {
-    this.speak('Bed and breakfast!', 'normal', false, null);
+    this.speak('Bed and breakfast!', 'normal', false, 'bed_and_breakfast');
   }
 
   announceBust(resetScore: number): void {
