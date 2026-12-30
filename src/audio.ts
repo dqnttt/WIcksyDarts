@@ -676,6 +676,28 @@ interface SpeechItem {
   fallbackClipKey?: string | null;
 }
 
+export type TurnDartLike =
+  | string
+  | {
+      label?: string;
+      base?: number;
+      baseNum?: number;
+      mult?: number;
+    };
+
+export function isBedAndBreakfastTurn(darts?: ReadonlyArray<TurnDartLike> | null): boolean {
+  if (!Array.isArray(darts) || darts.length !== 3) return false;
+  const labels = darts.map((d) => {
+    if (typeof d === 'string') return d.trim().toUpperCase();
+    if (d && typeof d.label === 'string') return d.label.trim().toUpperCase();
+    const base = d?.base ?? d?.baseNum;
+    if (typeof base === 'number' && d?.mult === 1) return String(base);
+    return '';
+  });
+  labels.sort();
+  return labels[0] === '1' && labels[1] === '20' && labels[2] === '5';
+}
+
 const SCORE_CALLOUTS: Record<number, string> = {
   180: 'ONE HUNDRED AND EIGHTY!',
   177: 'One hundred and seventy-seven!',
@@ -1160,7 +1182,7 @@ class VoiceCallerEngine {
 
     const fallbackKey = exactKey || item.fallbackClipKey || null;
 
-    // 1. Default Ryan voice: strictly 100% local offline playback from bundled MP3 clips (zero network, zero 429s)
+    // 1. Default Ryan voice: 100% local offline playback for bundled MP3 clips (zero network, zero 429s)
     if (voice === 'ryan') {
       const localKey = exactKey || fallbackKey;
       if (localKey) {
@@ -1168,6 +1190,10 @@ class VoiceCallerEngine {
         if (token !== this.activeToken || !this.enabled || !SoundFX.enabled) return true;
         if (buf && (await this.playDecodedBuffer(buf, token))) return true;
         if (await this.playHtmlAudio(buildBundledClipUrl(localKey))) return true;
+      } else if (!this.serverApiUnavailable && Date.now() >= this.serverCooldownUntil) {
+        const srvBuf = await this.fetchServerBuffer(item.text, voice, item.hype, null);
+        if (token !== this.activeToken || !this.enabled || !SoundFX.enabled) return true;
+        if (srvBuf && (await this.playDecodedBuffer(srvBuf, token))) return true;
       }
       await this.speakSystemFallback(item.text);
       return true;
@@ -1261,6 +1287,10 @@ class VoiceCallerEngine {
     const isBig = points >= 140 || points === 180;
     const key = points >= 0 && points <= 180 ? `score_${points}` : null;
     this.speak(phrase, isBig ? 'high' : 'normal', points >= 140, key);
+  }
+
+  announceBedAndBreakfast(): void {
+    this.speak('Bed and breakfast!', 'normal', false, null);
   }
 
   announceBust(resetScore: number): void {

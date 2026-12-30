@@ -217,14 +217,14 @@ export const TvScoreboardView: React.FC<TvScoreboardViewProps> = ({
       SoundFX.crowdCheer(dartEvent.cheer);
     }
 
-    if (typeof dartEvent.scoreVal === 'number') {
-      VoiceCaller.announceScore(dartEvent.scoreVal);
-    } else if (dartEvent.voiceText) {
+    if (dartEvent.voiceText) {
       VoiceCaller.announceCallout(
         dartEvent.voiceText,
         dartEvent.voicePriority || 'normal',
         dartEvent.voiceClipKey
       );
+    } else if (typeof dartEvent.scoreVal === 'number') {
+      VoiceCaller.announceScore(dartEvent.scoreVal);
     }
   }, [isRemotePlayback, tvSoundEnabled, dartEvent]);
 

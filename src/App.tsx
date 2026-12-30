@@ -61,7 +61,7 @@ import {
 } from './clubSync';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getNewlyUnlockedBadges } from './achievements';
-import { type DartImpactKind, normalizeAnnouncerVoice, SoundFX, VoiceCaller } from './audio';
+import { type DartImpactKind, isBedAndBreakfastTurn, normalizeAnnouncerVoice, SoundFX, type TurnDartLike, VoiceCaller } from './audio';
 import { ALL_DOUBLE_OPTIONS } from './checkouts';
 import { CelebrationBurst, CelebrationOverlay } from './components/CelebrationOverlay';
 import { HandicapBadge } from './components/HandicapBadge';
@@ -760,13 +760,25 @@ export default function App() {
     }
   }, []);
 
-  const emitScoreVoice = useCallback((points: number) => {
-    VoiceCaller.announceScore(points);
-    if (pendingFeedbackRef.current) {
-      pendingFeedbackRef.current.scoreVal = points;
-      pendingFeedbackRef.current.voicePriority = points >= 140 ? 'high' : 'normal';
-    }
-  }, []);
+  const emitScoreVoice = useCallback(
+    (points: number, turnDarts?: ReadonlyArray<TurnDartLike>) => {
+      if (turnDarts && isBedAndBreakfastTurn(turnDarts)) {
+        VoiceCaller.announceBedAndBreakfast();
+        if (pendingFeedbackRef.current) {
+          pendingFeedbackRef.current.voiceText = 'Bed and breakfast!';
+          pendingFeedbackRef.current.voicePriority = 'normal';
+          pendingFeedbackRef.current.voiceClipKey = null;
+        }
+        return;
+      }
+      VoiceCaller.announceScore(points);
+      if (pendingFeedbackRef.current) {
+        pendingFeedbackRef.current.scoreVal = points;
+        pendingFeedbackRef.current.voicePriority = points >= 140 ? 'high' : 'normal';
+      }
+    },
+    []
+  );
 
   const emitCalloutVoice = useCallback(
     (phrase: string, priority: 'normal' | 'high' = 'normal', clipKey?: string | null) => {
@@ -1979,7 +1991,7 @@ export default function App() {
         rotateTeamMember(p);
 
         if (!isBullHunt) {
-          emitScoreVoice(turnTotal);
+          emitScoreVoice(turnTotal, next.currentDarts);
         }
 
         next.currentDarts = [];
@@ -2546,8 +2558,10 @@ export default function App() {
         if (p.teamMembers && p.teamMembers.length > 1) {
           p.activeMemberIdx = ((p.activeMemberIdx ?? 0) + 1) % p.teamMembers.length;
         }
-        if (turnPts > 0) {
-          emitScoreVoice(turnPts);
+        if (isBedAndBreakfastTurn(next.currentDarts)) {
+          emitScoreVoice(26, next.currentDarts);
+        } else if (turnPts > 0) {
+          emitScoreVoice(turnPts, next.currentDarts);
         } else {
           emitCalloutVoice('No score!', 'normal', 'no_score');
         }
@@ -2931,6 +2945,13 @@ export default function App() {
         ].slice(-120);
         if (next.currentDarts.length === 3 && next.currentDarts.every((d) => d === 'MISS')) {
           emitCalloutVoice('No score!', 'normal', 'no_score');
+        } else if (
+          next.currentDarts.length === 3 &&
+          p.lives > 0 &&
+          !pendingFeedbackRef.current?.voiceText &&
+          isBedAndBreakfastTurn(next.currentDarts)
+        ) {
+          emitScoreVoice(26, next.currentDarts);
         }
         next.currentDarts = [];
         let nextIdx = (next.turnIndex + 1) % next.players.length;
@@ -2949,6 +2970,7 @@ export default function App() {
       emitCalloutVoice,
       emitCheer,
       emitImpact,
+      emitScoreVoice,
       emitSfx,
       finishMatchAndSave,
       showToast,
@@ -3237,8 +3259,10 @@ export default function App() {
               lost > 0 ? `${p.name} missed all 3 (-${lost} pts)` : `${p.name} missed all 3 (0 pts)`,
               true
             );
+          } else if (isBedAndBreakfastTurn(next.currentDarts)) {
+            emitScoreVoice(26, next.currentDarts);
           } else if (extraTurnPoints > 0) {
-            emitScoreVoice(extraTurnPoints);
+            emitScoreVoice(extraTurnPoints, next.currentDarts);
           } else {
             emitCalloutVoice('No score!', 'normal', 'no_score');
           }
@@ -3258,7 +3282,7 @@ export default function App() {
               triggerBurst('0', `${p.name} · Floor at 0`, 'danger');
             }
           } else if (extraTurnPoints > 0) {
-            emitScoreVoice(extraTurnPoints);
+            emitScoreVoice(extraTurnPoints, next.currentDarts);
           }
         }
         if (next.mode === 'bermuda') {
@@ -3269,15 +3293,19 @@ export default function App() {
             emitCalloutVoice('Halved!', 'high', 'halved');
             triggerShake();
             triggerBurst('HALVED', `${p.name} → ${p.score}`, 'danger');
+          } else if (isBedAndBreakfastTurn(next.currentDarts)) {
+            emitScoreVoice(26, next.currentDarts);
           } else if (extraTurnPoints > 0) {
-            emitScoreVoice(extraTurnPoints);
+            emitScoreVoice(extraTurnPoints, next.currentDarts);
           } else {
             emitCalloutVoice('No score!', 'normal', 'no_score');
           }
         }
         if (next.mode === 'scram') {
-          if (extraTurnPoints > 0) {
-            emitScoreVoice(extraTurnPoints);
+          if (isBedAndBreakfastTurn(next.currentDarts)) {
+            emitScoreVoice(26, next.currentDarts);
+          } else if (extraTurnPoints > 0) {
+            emitScoreVoice(extraTurnPoints, next.currentDarts);
           } else {
             emitCalloutVoice('No score!', 'normal', 'no_score');
           }

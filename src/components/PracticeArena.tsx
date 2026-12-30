@@ -6,7 +6,7 @@ import {
   RotateCcw,
   Trophy,
 } from 'lucide-react';
-import { SoundFX, VoiceCaller } from '../audio';
+import { isBedAndBreakfastTurn, SoundFX, VoiceCaller } from '../audio';
 import { getSmartCheckout } from '../checkouts';
 import { recordDartToHitMap } from '../engine';
 import {
@@ -374,6 +374,9 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
 
     // Check if attempt dart budget exhausted
     if (effectiveMaxDarts > 0 && nextDartsInAttempt >= effectiveMaxDarts) {
+      if (nextVisit.length === 3 && isBedAndBreakfastTurn(nextVisit)) {
+        VoiceCaller.announceBedAndBreakfast();
+      }
       const nextTarget = getNextCheckoutTarget(coState.targetStart, false);
       const catch40Done = isCatch40 && coState.targetStart >= 100;
       const nextLog: PracticeCheckoutAttemptLog = {
@@ -413,6 +416,9 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
     }
 
     // Still throwing within attempt
+    if (nextVisit.length === 3 && isBedAndBreakfastTurn(nextVisit)) {
+      VoiceCaller.announceBedAndBreakfast();
+    }
     const wrappedVisit = nextVisit.length === 3 ? [] : nextVisit;
     setCoState({
       ...coState,
@@ -1179,6 +1185,9 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
 
     // All 3 darts used without finishing
     if (nextDarts >= 3) {
+      if (nextVisit.length === 3 && isBedAndBreakfastTurn(nextVisit)) {
+        VoiceCaller.announceBedAndBreakfast();
+      }
       onNotify(`Missed ${currentTarget} (0 pts)`);
       advanceTarget(false, 0);
       return;
@@ -1423,7 +1432,11 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
         } else if (turnTotal >= 60) {
           c60++;
         }
-        VoiceCaller.announceScore(turnTotal);
+        if (isBedAndBreakfastTurn(nextVisit)) {
+          VoiceCaller.announceBedAndBreakfast();
+        } else {
+          VoiceCaller.announceScore(turnTotal);
+        }
       }
     }
 
