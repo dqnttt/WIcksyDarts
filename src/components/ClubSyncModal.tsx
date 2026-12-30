@@ -12,7 +12,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import type { ClubInfo, ClubMemberInfo } from '../clubSync';
+import type { ClubInfo, ClubMemberInfo, SavedClubEntry } from '../clubSync';
 import { Modal } from './Modal';
 
 interface ClubSyncModalProps {
@@ -21,10 +21,14 @@ interface ClubSyncModalProps {
   deviceId: string;
   deviceName: string;
   activeClub: ClubInfo | null;
+  pendingClubId?: string;
+  clubUnavailable?: boolean;
+  savedClubs?: SavedClubEntry[];
   members: ClubMemberInfo[];
   syncedPlayerCount: number;
   syncedMatchCount: number;
   syncedPracticeCount?: number;
+  pendingUploadsCount?: number;
   localExtraPlayersCount: number;
   localExtraMatchesCount: number;
   localExtraPracticeCount?: number;
@@ -32,7 +36,9 @@ interface ClubSyncModalProps {
   busy: boolean;
   onCreateClub: (clubName: string, deviceName: string, includeLocal: boolean) => Promise<void>;
   onJoinClub: (code: string, deviceName: string) => Promise<void>;
+  onRemoveSavedClub?: (clubId: string) => void;
   onPushLocal: () => Promise<void>;
+  onSyncPendingUploads?: () => Promise<void>;
   onLeaveClub: () => Promise<void>;
   onReclaimOwner: () => Promise<void>;
   onRemoveMember: (memberUid: string) => Promise<void>;
@@ -45,10 +51,14 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
   deviceId,
   deviceName,
   activeClub,
+  pendingClubId = '',
+  clubUnavailable = false,
+  savedClubs = [],
   members,
   syncedPlayerCount,
   syncedMatchCount,
   syncedPracticeCount = 0,
+  pendingUploadsCount = 0,
   localExtraPlayersCount,
   localExtraMatchesCount,
   localExtraPracticeCount = 0,
@@ -56,7 +66,9 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
   busy,
   onCreateClub,
   onJoinClub,
+  onRemoveSavedClub,
   onPushLocal,
+  onSyncPendingUploads,
   onLeaveClub,
   onReclaimOwner,
   onRemoveMember,
@@ -205,6 +217,28 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
               )}
             </div>
 
+            {pendingUploadsCount > 0 && (
+              <div className="surface-card rounded-xl p-3 space-y-2 border border-sky-400/35">
+                <div className="text-xs font-bold text-sky-300">
+                  {pendingUploadsCount} offline {pendingUploadsCount === 1 ? 'session' : 'sessions'} queued for club
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  Stored temporarily on this device and removed automatically as soon as uploaded to {activeClub.name}.
+                </p>
+                {onSyncPendingUploads && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onSyncPendingUploads()}
+                    className="w-full py-2.5 rounded-xl bg-sky-400 text-zinc-950 font-bold text-xs min-h-[40px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {busy ? 'Uploading...' : 'Upload Pending Games Now'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Push local games if user has un-synced local matches/players/practice */}
             {(localExtraPlayersCount > 0 ||
               localExtraMatchesCount > 0 ||
@@ -336,8 +370,11 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
                     Leave {activeClub.name}?
                   </div>
                   <p className="text-[11px] text-rose-100/80 leading-snug">
-                    This phone will disconnect from this club and switch back to local stats. You&apos;ll need code{' '}
-                    <span className="font-mono-stat font-bold text-white">{activeClub.id}</span> to rejoin.
+                    This phone will disconnect from this club and switch back to local stats. You can rejoin anytime from Your Clubs or with code{' '}
+                    <span className="font-mono-stat font-bold text-white">{activeClub.id}</span>.
+                    {pendingUploadsCount > 0
+                      ? ` Note: ${pendingUploadsCount} queued offline ${pendingUploadsCount === 1 ? 'game' : 'games'} waiting to upload will be discarded.`
+                      : ''}
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -367,6 +404,64 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
+            {pendingClubId && (
+              <div className="surface-inset rounded-2xl p-3.5 space-y-2.5 border border-amber-500/40">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 uppercase tracking-wide">
+                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                      {clubUnavailable ? 'Club Connection Issue' : 'Connecting to Your Club'}
+                    </div>
+                    <div className="text-sm font-black text-white uppercase tracking-tight truncate mt-0.5">
+                      {savedClubs.find((c) => c.id === pendingClubId)?.name || pendingClubId}
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                      {clubUnavailable
+                        ? 'Could not sync this club right now. Check your internet connection or try rejoining below.'
+                        : 'Waiting for live club sync. Your membership is saved on this phone.'}
+                    </p>
+                  </div>
+                  <span className="font-mono-stat text-xs font-black text-amber-300 shrink-0">
+                    {pendingClubId}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onJoinClub(pendingClubId, phoneLabel)}
+                    className="flex-1 py-2 rounded-xl bg-amber-400 text-zinc-950 text-xs font-bold min-h-[38px] disabled:opacity-45"
+                  >
+                    {busy ? 'Syncing...' : 'Retry Sync'}
+                  </button>
+                  {!confirmLeave ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmLeave(true)}
+                      className="px-3.5 py-2 rounded-xl bg-rose-950/60 border border-rose-500/45 text-rose-300 text-xs font-bold min-h-[38px] inline-flex items-center gap-1.5 disabled:opacity-45"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Leave
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmLeave(false);
+                        void onLeaveClub();
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold min-h-[38px] inline-flex items-center gap-1.5 disabled:opacity-45"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Confirm Leave
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label htmlFor="club-phone-label" className="text-[11px] font-semibold text-zinc-400 block">
                 Your Phone Name (optional)
@@ -381,6 +476,73 @@ export const ClubSyncModal: React.FC<ClubSyncModalProps> = ({
                 className="w-full px-3 py-2.5 rounded-xl bg-[#0d0d10] border border-white/12 text-xs font-semibold text-white placeholder:text-zinc-500"
               />
             </div>
+
+            {savedClubs.length > 0 && (
+              <div className="surface-card rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-white uppercase tracking-wide">
+                    Your Clubs ({savedClubs.length})
+                  </div>
+                  <span className="text-[10px] text-zinc-400">Tap Join to reconnect</span>
+                </div>
+                <div className="space-y-2 max-h-52 overflow-y-auto">
+                  {savedClubs.map((club) => {
+                    const dateLabel =
+                      club.lastConnectedAt > 0
+                        ? new Date(club.lastConnectedAt).toLocaleDateString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                          })
+                        : '';
+                    return (
+                      <div
+                        key={club.id}
+                        className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl bg-[#0d0d10] border border-white/10"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-xs font-bold text-white truncate">
+                              {club.name}
+                            </span>
+                            {club.isOwner && (
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-300 shrink-0">
+                                Owner
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 font-mono-stat mt-0.5">
+                            {club.id}
+                            {dateLabel ? ` · Last active ${dateLabel}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void onJoinClub(club.id, phoneLabel)}
+                            className="px-3 py-1.5 rounded-lg accent-btn text-[11px] font-bold min-h-[34px] disabled:opacity-45"
+                          >
+                            {busy ? '...' : 'Join'}
+                          </button>
+                          {onRemoveSavedClub && club.id !== pendingClubId && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onRemoveSavedClub(club.id)}
+                              title={`Remove ${club.name} from saved list`}
+                              aria-label={`Remove ${club.name}`}
+                              className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Join Existing Club */}
             <div className="surface-card rounded-xl p-3.5 space-y-2.5">

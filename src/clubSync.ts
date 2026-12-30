@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import {
   collection,
   deleteDoc,
@@ -10,7 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { isActivePracticeKind, type PracticeSessionRecord } from './practice';
-import { createEmptyStats } from './storage';
+import { createEmptyStats, vaultRead, vaultWrite } from './storage';
 import type { MatchHistoryItem, PlayerProfile, PreferredDouble } from './types';
 
 export interface ClubInfo {
@@ -36,10 +38,63 @@ export interface ClubPlayerDoc {
   deletedByUid?: string | null;
 }
 
+export interface SavedClubEntry {
+  id: string;
+  name: string;
+  lastConnectedAt: number;
+  isOwner?: boolean;
+}
+
+export interface CachedClubSnapshot {
+  club: ClubInfo;
+  players: ClubPlayerDoc[];
+  updatedAt: number;
+}
+
+export type QueuedClubUpload =
+  | {
+      id: string;
+      clubId: string;
+      deviceId: string;
+      kind: 'match';
+      queuedAt: number;
+      payload: MatchHistoryItem;
+    }
+  | {
+      id: string;
+      clubId: string;
+      deviceId: string;
+      kind: 'practice';
+      queuedAt: number;
+      payload: PracticeSessionRecord;
+    };
+
+interface DurableClubState {
+  deviceId: string;
+  deviceName: string;
+  activeClubId: string;
+  savedClubs: SavedClubEntry[];
+  updatedAt: number;
+}
+
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
 const DEVICE_ID_KEY = 'wicksy_club_device_id';
 const DEVICE_NAME_KEY = 'wicksy_club_device_name';
 const ACTIVE_CLUB_KEY = 'wicksy_active_club_id';
+const SAVED_CLUBS_KEY = 'wicksy_saved_clubs_v1';
+const CLUB_CACHE_KEY = 'wicksy_club_cache_v1';
+const CLUB_OUTBOX_KEY = 'wicksy_club_outbox_v1';
+const CLUB_VAULT_KEY = 'wicksy_club_state_v1';
+const CLUB_CACHE_VAULT_KEY = 'wicksy_club_cache_v1';
+const CLUB_OUTBOX_VAULT_KEY = 'wicksy_club_outbox_v1';
+const CLUB_NATIVE_FILE = 'wicksy_club_state_v1.json';
+const CLUB_CACHE_NATIVE_FILE = 'wicksy_club_cache_v1.json';
+const CLUB_OUTBOX_NATIVE_FILE = 'wicksy_club_outbox_v1.json';
+const MAX_SAVED_CLUBS = 20;
+const MAX_OUTBOX_ITEMS = 250;
+
+let deviceIdGeneratedFresh = false;
+let activeClubMissingOnBoot = false;
 
 export function sanitizeId(raw: string, maxLen = 80): string {
   const cleaned = (raw || '')
@@ -49,6 +104,147 @@ export function sanitizeId(raw: string, maxLen = 80): string {
   return cleaned.length > 0 && SAFE_ID_RE.test(cleaned) ? cleaned : `id_${Date.now()}`;
 }
 
+function parseSavedClubsArray(raw: unknown): SavedClubEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, SavedClubEntry>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<SavedClubEntry>;
+    const id = typeof obj.id === 'string' ? normalizeClubCodeInput(obj.id) : '';
+    if (id.length < 4) continue;
+    const rawName = typeof obj.name === 'string' ? obj.name.trim().slice(0, 40) : '';
+    const name = rawName || id;
+    const lastConnectedAt =
+      typeof obj.lastConnectedAt === 'number' && Number.isFinite(obj.lastConnectedAt)
+        ? obj.lastConnectedAt
+        : 0;
+    const prev = byId.get(id);
+    const mergedIsOwner = Boolean(prev?.isOwner || obj.isOwner);
+    const nextName =
+      prev && prev.name !== id && (name === id || (prev.lastConnectedAt > lastConnectedAt && prev.name))
+        ? prev.name
+        : name;
+    byId.set(id, {
+      id,
+      name: nextName,
+      lastConnectedAt: Math.max(prev?.lastConnectedAt ?? 0, lastConnectedAt),
+      ...(mergedIsOwner ? { isOwner: true } : {}),
+    });
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.lastConnectedAt - a.lastConnectedAt)
+    .slice(0, MAX_SAVED_CLUBS);
+}
+
+function mergeSavedClubLists(a: SavedClubEntry[], b: SavedClubEntry[]): SavedClubEntry[] {
+  return parseSavedClubsArray([...a, ...b]);
+}
+
+export function getSavedClubsList(): SavedClubEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_CLUBS_KEY);
+    if (!raw) return [];
+    return parseSavedClubsArray(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedClubsLocal(list: SavedClubEntry[]): SavedClubEntry[] {
+  const normalized = parseSavedClubsArray(list);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SAVED_CLUBS_KEY, JSON.stringify(normalized));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalized;
+}
+
+function persistDurableClubSnapshot(overrides?: Partial<DurableClubState>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existingDeviceId = window.localStorage.getItem(DEVICE_ID_KEY) || '';
+    const deviceId =
+      overrides?.deviceId ??
+      (existingDeviceId && SAFE_ID_RE.test(existingDeviceId) ? existingDeviceId.slice(0, 80) : '');
+    const deviceName = overrides?.deviceName ?? (window.localStorage.getItem(DEVICE_NAME_KEY) || '');
+    const activeClubId = overrides?.activeClubId ?? getSavedClubId();
+    const savedClubs = overrides?.savedClubs ?? getSavedClubsList();
+
+    const snapshot: DurableClubState = {
+      deviceId,
+      deviceName,
+      activeClubId,
+      savedClubs,
+      updatedAt: Date.now(),
+    };
+
+    void vaultWrite(CLUB_VAULT_KEY, snapshot);
+
+    if (Capacitor.isNativePlatform()) {
+      void Filesystem.writeFile({
+        path: CLUB_NATIVE_FILE,
+        data: JSON.stringify(snapshot),
+        directory: Directory.Data,
+        encoding: Encoding.UTF8,
+      }).catch(() => {
+        // ignore native file write error
+      });
+    }
+  } catch {
+    // ignore durable persistence errors
+  }
+}
+
+export function upsertSavedClub(entry: {
+  id: string;
+  name?: string;
+  isOwner?: boolean;
+  lastConnectedAt?: number;
+}): SavedClubEntry[] {
+  const id = normalizeClubCodeInput(entry.id);
+  if (id.length < 4) return getSavedClubsList();
+
+  const current = getSavedClubsList();
+  const existing = current.find((c) => c.id === id);
+  const incomingName = typeof entry.name === 'string' ? entry.name.trim().slice(0, 40) : '';
+  const resolvedName =
+    incomingName && incomingName !== id
+      ? incomingName
+      : existing?.name && existing.name !== id
+        ? existing.name
+        : incomingName || existing?.name || id;
+  const resolvedOwner =
+    typeof entry.isOwner === 'boolean' ? entry.isOwner : Boolean(existing?.isOwner);
+  const resolvedTime = Math.max(existing?.lastConnectedAt ?? 0, entry.lastConnectedAt ?? Date.now());
+
+  const next = [
+    {
+      id,
+      name: resolvedName,
+      lastConnectedAt: resolvedTime,
+      ...(resolvedOwner ? { isOwner: true } : {}),
+    },
+    ...current.filter((c) => c.id !== id),
+  ].slice(0, MAX_SAVED_CLUBS);
+
+  const written = writeSavedClubsLocal(next);
+  persistDurableClubSnapshot({ savedClubs: written });
+  return written;
+}
+
+export function removeSavedClub(clubId: string): SavedClubEntry[] {
+  const norm = normalizeClubCodeInput(clubId);
+  const current = getSavedClubsList();
+  const next = current.filter((c) => c.id !== norm);
+  const written = writeSavedClubsLocal(next);
+  persistDurableClubSnapshot({ savedClubs: written });
+  return written;
+}
+
 export function getOrCreateDeviceId(): string {
   if (typeof window === 'undefined') return 'dev_server';
   try {
@@ -56,10 +252,12 @@ export function getOrCreateDeviceId(): string {
     if (existing && existing.length >= 6 && SAFE_ID_RE.test(existing)) {
       return existing.slice(0, 80);
     }
+    deviceIdGeneratedFresh = true;
     const created = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     window.localStorage.setItem(DEVICE_ID_KEY, created);
     return created;
   } catch {
+    deviceIdGeneratedFresh = true;
     return `dev_${Date.now().toString(36)}`;
   }
 }
@@ -67,11 +265,13 @@ export function getOrCreateDeviceId(): string {
 export function saveDeviceId(deviceId: string): string {
   const clean = sanitizeId(deviceId, 80);
   if (typeof window === 'undefined') return clean;
+  deviceIdGeneratedFresh = false;
   try {
     window.localStorage.setItem(DEVICE_ID_KEY, clean);
   } catch {
     // ignore storage errors
   }
+  persistDurableClubSnapshot({ deviceId: clean });
   return clean;
 }
 
@@ -86,35 +286,525 @@ export function getSavedDeviceName(): string {
 
 export function saveDeviceName(name: string): void {
   if (typeof window === 'undefined') return;
+  const trimmed = name.trim().slice(0, 40);
   try {
-    window.localStorage.setItem(DEVICE_NAME_KEY, name.trim().slice(0, 40));
+    window.localStorage.setItem(DEVICE_NAME_KEY, trimmed);
   } catch {
     // ignore storage errors
   }
+  persistDurableClubSnapshot({ deviceName: trimmed });
 }
 
 export function getSavedClubId(): string {
   if (typeof window === 'undefined') return '';
   try {
-    const raw = window.localStorage.getItem(ACTIVE_CLUB_KEY) || '';
+    const raw = window.localStorage.getItem(ACTIVE_CLUB_KEY);
+    if (raw === null) {
+      activeClubMissingOnBoot = true;
+      return '';
+    }
     const norm = normalizeClubCodeInput(raw);
     return norm.length >= 4 ? norm : '';
   } catch {
+    activeClubMissingOnBoot = true;
     return '';
   }
 }
 
 export function saveActiveClubId(clubId: string): void {
   if (typeof window === 'undefined') return;
+  const norm = clubId ? normalizeClubCodeInput(clubId) : '';
+  activeClubMissingOnBoot = false;
   try {
-    if (clubId) {
-      window.localStorage.setItem(ACTIVE_CLUB_KEY, clubId);
+    if (norm.length >= 4) {
+      window.localStorage.setItem(ACTIVE_CLUB_KEY, norm);
     } else {
-      window.localStorage.removeItem(ACTIVE_CLUB_KEY);
+      window.localStorage.setItem(ACTIVE_CLUB_KEY, '');
     }
   } catch {
     // ignore storage errors
   }
+  persistDurableClubSnapshot({ activeClubId: norm.length >= 4 ? norm : '' });
+}
+
+export async function hydrateDurableClubState(): Promise<{
+  deviceId?: string;
+  deviceName?: string;
+  activeClubId?: string;
+  savedClubs?: SavedClubEntry[];
+}> {
+  if (typeof window === 'undefined') return {};
+
+  let nativeSnap: Partial<DurableClubState> | null = null;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const res = await Filesystem.readFile({
+        path: CLUB_NATIVE_FILE,
+        directory: Directory.Data,
+        encoding: Encoding.UTF8,
+      });
+      if (typeof res.data === 'string' && res.data.trim()) {
+        nativeSnap = JSON.parse(res.data) as Partial<DurableClubState>;
+      }
+    } catch {
+      nativeSnap = null;
+    }
+  }
+
+  const vaultSnap = await vaultRead<Partial<DurableClubState>>(CLUB_VAULT_KEY).catch(() => null);
+
+  const candidates = [nativeSnap, vaultSnap].filter((c): c is Partial<DurableClubState> =>
+    Boolean(c && typeof c === 'object')
+  );
+  if (candidates.length === 0) {
+    // Seed durable snapshot from current localStorage so future boots are protected
+    persistDurableClubSnapshot();
+    return {};
+  }
+
+  candidates.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  const primary = candidates[0];
+
+  const out: {
+    deviceId?: string;
+    deviceName?: string;
+    activeClubId?: string;
+    savedClubs?: SavedClubEntry[];
+  } = {};
+
+  const localDeviceId = window.localStorage.getItem(DEVICE_ID_KEY) || '';
+  const durableDeviceId = candidates.find(
+    (c) => typeof c.deviceId === 'string' && c.deviceId.length >= 6 && SAFE_ID_RE.test(c.deviceId)
+  )?.deviceId;
+  if (durableDeviceId && (deviceIdGeneratedFresh || !localDeviceId)) {
+    const clean = sanitizeId(durableDeviceId, 80);
+    try {
+      window.localStorage.setItem(DEVICE_ID_KEY, clean);
+    } catch {
+      // ignore
+    }
+    deviceIdGeneratedFresh = false;
+    out.deviceId = clean;
+  }
+
+  const localDeviceName = getSavedDeviceName();
+  const durableDeviceName = candidates.find(
+    (c) => typeof c.deviceName === 'string' && c.deviceName.trim().length > 0
+  )?.deviceName;
+  if (durableDeviceName && !localDeviceName) {
+    const trimmed = durableDeviceName.trim().slice(0, 40);
+    try {
+      window.localStorage.setItem(DEVICE_NAME_KEY, trimmed);
+    } catch {
+      // ignore
+    }
+    out.deviceName = trimmed;
+  }
+
+  const localRawActive = window.localStorage.getItem(ACTIVE_CLUB_KEY);
+  const localActive = getSavedClubId();
+  const durableActive =
+    typeof primary.activeClubId === 'string' ? normalizeClubCodeInput(primary.activeClubId) : '';
+  // Restore activeClubId if localStorage key was wiped (null) or empty while localStorage had been cleared
+  if (
+    !localActive &&
+    (activeClubMissingOnBoot || localRawActive === null) &&
+    durableActive.length >= 4
+  ) {
+    try {
+      window.localStorage.setItem(ACTIVE_CLUB_KEY, durableActive);
+    } catch {
+      // ignore
+    }
+    activeClubMissingOnBoot = false;
+    out.activeClubId = durableActive;
+  }
+
+  const localSaved = getSavedClubsList();
+  const durableSaved = candidates.reduce<SavedClubEntry[]>(
+    (acc, c) => mergeSavedClubLists(acc, parseSavedClubsArray(c.savedClubs)),
+    []
+  );
+  const mergedSaved = mergeSavedClubLists(localSaved, durableSaved);
+  if (mergedSaved.length > 0) {
+    writeSavedClubsLocal(mergedSaved);
+    out.savedClubs = mergedSaved;
+  }
+
+  persistDurableClubSnapshot();
+  return out;
+}
+
+// ============================================================================
+// Offline Club Snapshot Cache (club info + roster available immediately offline)
+// ============================================================================
+
+function parseClubCacheMap(raw: unknown): Record<string, CachedClubSnapshot> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, CachedClubSnapshot> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const cid = normalizeClubCodeInput(k);
+    if (cid.length < 4 || !v || typeof v !== 'object') continue;
+    const snap = v as Partial<CachedClubSnapshot>;
+    if (!snap.club || typeof snap.club !== 'object' || !Array.isArray(snap.players)) continue;
+    out[cid] = {
+      club: snap.club,
+      players: snap.players,
+      updatedAt: Number(snap.updatedAt) || 0,
+    };
+  }
+  return out;
+}
+
+export function getCachedClubSnapshot(clubId: string): CachedClubSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  const cid = normalizeClubCodeInput(clubId);
+  if (cid.length < 4) return null;
+  try {
+    const raw = window.localStorage.getItem(CLUB_CACHE_KEY);
+    if (!raw) return null;
+    const map = parseClubCacheMap(JSON.parse(raw));
+    return map[cid] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeClubCacheMap(map: Record<string, CachedClubSnapshot>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CLUB_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+  void vaultWrite(CLUB_CACHE_VAULT_KEY, map);
+  if (Capacitor.isNativePlatform()) {
+    void Filesystem.writeFile({
+      path: CLUB_CACHE_NATIVE_FILE,
+      data: JSON.stringify(map),
+      directory: Directory.Data,
+      encoding: Encoding.UTF8,
+    }).catch(() => {
+      // ignore native file write error
+    });
+  }
+}
+
+export function saveCachedClubSnapshot(
+  clubId: string,
+  club: ClubInfo,
+  players: ClubPlayerDoc[]
+): void {
+  if (typeof window === 'undefined') return;
+  const cid = normalizeClubCodeInput(clubId);
+  if (cid.length < 4) return;
+  try {
+    const raw = window.localStorage.getItem(CLUB_CACHE_KEY);
+    const map = raw ? parseClubCacheMap(JSON.parse(raw)) : {};
+    map[cid] = {
+      club,
+      players: players.slice(0, 50),
+      updatedAt: Date.now(),
+    };
+    writeClubCacheMap(map);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function hydrateCachedClubSnapshot(
+  clubId: string
+): Promise<CachedClubSnapshot | null> {
+  if (typeof window === 'undefined') return null;
+  const cid = normalizeClubCodeInput(clubId);
+  if (cid.length < 4) return null;
+
+  const local = getCachedClubSnapshot(cid);
+  let nativeMap: Record<string, CachedClubSnapshot> = {};
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const res = await Filesystem.readFile({
+        path: CLUB_CACHE_NATIVE_FILE,
+        directory: Directory.Data,
+        encoding: Encoding.UTF8,
+      });
+      if (typeof res.data === 'string' && res.data.trim()) {
+        nativeMap = parseClubCacheMap(JSON.parse(res.data));
+      }
+    } catch {
+      nativeMap = {};
+    }
+  }
+  const vaultMap = parseClubCacheMap(
+    await vaultRead<Record<string, CachedClubSnapshot>>(CLUB_CACHE_VAULT_KEY).catch(() => null)
+  );
+
+  const candidates = [local, nativeMap[cid] ?? null, vaultMap[cid] ?? null].filter(
+    (c): c is CachedClubSnapshot => Boolean(c)
+  );
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.updatedAt - a.updatedAt);
+  const best = candidates[0];
+  if (!local || best.updatedAt > local.updatedAt) {
+    saveCachedClubSnapshot(cid, best.club, best.players);
+  }
+  return best;
+}
+
+// ============================================================================
+// Temporary Offline Upload Outbox (uploaded to club when online, then removed)
+// ============================================================================
+
+function parseClubOutboxArray(raw: unknown): QueuedClubUpload[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: QueuedClubUpload[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<QueuedClubUpload>;
+    const cid = typeof obj.clubId === 'string' ? normalizeClubCodeInput(obj.clubId) : '';
+    const did = typeof obj.deviceId === 'string' ? sanitizeId(obj.deviceId, 128) : '';
+    if (cid.length < 4 || !did || !obj.payload || typeof obj.payload !== 'object') continue;
+    if (obj.kind !== 'match' && obj.kind !== 'practice') continue;
+    const rawId = typeof obj.id === 'string' && obj.id ? obj.id : (obj.payload as { id?: string }).id || '';
+    const id = sanitizeId(rawId, 80);
+    const key = `${cid}::${obj.kind}::${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id,
+      clubId: cid,
+      deviceId: did,
+      kind: obj.kind,
+      queuedAt:
+        typeof obj.queuedAt === 'number' && Number.isFinite(obj.queuedAt)
+          ? obj.queuedAt
+          : Date.now(),
+      payload: obj.payload as never,
+    });
+  }
+  return out
+    .sort((a, b) => a.queuedAt - b.queuedAt)
+    .slice(-MAX_OUTBOX_ITEMS);
+}
+
+export function getClubOutbox(): QueuedClubUpload[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CLUB_OUTBOX_KEY);
+    if (!raw) return [];
+    return parseClubOutboxArray(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function writeClubOutbox(list: QueuedClubUpload[]): QueuedClubUpload[] {
+  const normalized = parseClubOutboxArray(list);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(CLUB_OUTBOX_KEY, JSON.stringify(normalized));
+    } catch {
+      // ignore storage errors
+    }
+    void vaultWrite(CLUB_OUTBOX_VAULT_KEY, normalized);
+    if (Capacitor.isNativePlatform()) {
+      void Filesystem.writeFile({
+        path: CLUB_OUTBOX_NATIVE_FILE,
+        data: JSON.stringify(normalized),
+        directory: Directory.Data,
+        encoding: Encoding.UTF8,
+      }).catch(() => {
+        // ignore native write error
+      });
+    }
+  }
+  return normalized;
+}
+
+export async function hydrateClubOutbox(): Promise<QueuedClubUpload[]> {
+  if (typeof window === 'undefined') return [];
+  const local = getClubOutbox();
+  let nativeList: QueuedClubUpload[] = [];
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const res = await Filesystem.readFile({
+        path: CLUB_OUTBOX_NATIVE_FILE,
+        directory: Directory.Data,
+        encoding: Encoding.UTF8,
+      });
+      if (typeof res.data === 'string' && res.data.trim()) {
+        nativeList = parseClubOutboxArray(JSON.parse(res.data));
+      }
+    } catch {
+      nativeList = [];
+    }
+  }
+  const vaultList = parseClubOutboxArray(
+    await vaultRead<QueuedClubUpload[]>(CLUB_OUTBOX_VAULT_KEY).catch(() => null)
+  );
+  const merged = parseClubOutboxArray([...local, ...nativeList, ...vaultList]);
+  if (merged.length !== local.length) {
+    return writeClubOutbox(merged);
+  }
+  return local;
+}
+
+export function enqueueClubMatch(
+  clubId: string,
+  deviceId: string,
+  matchItem: MatchHistoryItem
+): QueuedClubUpload[] {
+  const cid = normalizeClubCodeInput(clubId);
+  if (cid.length < 4) return getClubOutbox();
+  const id = sanitizeId(matchItem.id, 80);
+  const next: QueuedClubUpload[] = [
+    ...getClubOutbox().filter(
+      (q) => !(q.clubId === cid && q.kind === 'match' && sanitizeId(q.id, 80) === id)
+    ),
+    {
+      id,
+      clubId: cid,
+      deviceId: sanitizeId(deviceId, 128),
+      kind: 'match',
+      queuedAt: Date.now(),
+      payload: { ...matchItem, id },
+    },
+  ];
+  return writeClubOutbox(next);
+}
+
+export function enqueueClubPractice(
+  clubId: string,
+  deviceId: string,
+  session: PracticeSessionRecord
+): QueuedClubUpload[] {
+  if (!isActivePracticeKind(session.kind)) return getClubOutbox();
+  const cid = normalizeClubCodeInput(clubId);
+  if (cid.length < 4) return getClubOutbox();
+  const id = sanitizeId(session.id, 80);
+  const next: QueuedClubUpload[] = [
+    ...getClubOutbox().filter(
+      (q) => !(q.clubId === cid && q.kind === 'practice' && sanitizeId(q.id, 80) === id)
+    ),
+    {
+      id,
+      clubId: cid,
+      deviceId: sanitizeId(deviceId, 128),
+      kind: 'practice',
+      queuedAt: Date.now(),
+      payload: { ...session, id },
+    },
+  ];
+  return writeClubOutbox(next);
+}
+
+export function removeClubOutboxItems(clubId: string, ids: string[]): QueuedClubUpload[] {
+  const cid = normalizeClubCodeInput(clubId);
+  const targetIds = new Set(ids.map((id) => sanitizeId(id, 80)));
+  if (targetIds.size === 0) return getClubOutbox();
+  const next = getClubOutbox().filter(
+    (q) => !(q.clubId === cid && targetIds.has(sanitizeId(q.id, 80)))
+  );
+  return writeClubOutbox(next);
+}
+
+export function clearClubOutboxForClub(clubId: string): QueuedClubUpload[] {
+  const cid = normalizeClubCodeInput(clubId);
+  const next = getClubOutbox().filter((q) => q.clubId !== cid);
+  return writeClubOutbox(next);
+}
+
+function withUploadTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('Club upload timed out while offline'));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+export async function flushClubOutbox(params: {
+  clubId: string;
+  existingMatchIds?: Set<string>;
+  existingPracticeIds?: Set<string>;
+  timeoutMs?: number;
+}): Promise<{
+  uploaded: number;
+  uploadedMatches: number;
+  uploadedPractice: number;
+  remaining: number;
+  offline: boolean;
+}> {
+  const cid = normalizeClubCodeInput(params.clubId);
+  const queueForClub = getClubOutbox().filter((q) => q.clubId === cid);
+  if (queueForClub.length === 0) {
+    return {
+      uploaded: 0,
+      uploadedMatches: 0,
+      uploadedPractice: 0,
+      remaining: 0,
+      offline: false,
+    };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      uploaded: 0,
+      uploadedMatches: 0,
+      uploadedPractice: 0,
+      remaining: queueForClub.length,
+      offline: true,
+    };
+  }
+
+  const timeoutMs = params.timeoutMs ?? 8000;
+  let uploadedMatches = 0;
+  let uploadedPractice = 0;
+  let offline = false;
+
+  for (const item of queueForClub) {
+    const cleanId = sanitizeId(item.id, 80);
+    if (
+      (item.kind === 'match' && params.existingMatchIds?.has(cleanId)) ||
+      (item.kind === 'practice' && params.existingPracticeIds?.has(cleanId))
+    ) {
+      removeClubOutboxItems(cid, [cleanId]);
+      continue;
+    }
+
+    try {
+      if (item.kind === 'match') {
+        await withUploadTimeout(uploadClubMatch(cid, item.deviceId, item.payload), timeoutMs);
+        uploadedMatches += 1;
+      } else {
+        await withUploadTimeout(uploadClubPracticeSession(cid, item.deviceId, item.payload), timeoutMs);
+        uploadedPractice += 1;
+      }
+      removeClubOutboxItems(cid, [cleanId]);
+    } catch {
+      offline = true;
+      break;
+    }
+  }
+
+  const remaining = getClubOutbox().filter((q) => q.clubId === cid).length;
+  return {
+    uploaded: uploadedMatches + uploadedPractice,
+    uploadedMatches,
+    uploadedPractice,
+    remaining,
+    offline,
+  };
 }
 
 export function normalizeClubCodeInput(raw: string): string {
@@ -546,6 +1236,7 @@ export async function createSharedClub(params: {
     }
 
     saveDeviceName(displayName);
+    upsertSavedClub({ id: clubId, name: cleanName, isOwner: true });
     saveActiveClubId(clubId);
     return clubId;
   } catch (error) {
@@ -585,9 +1276,14 @@ export async function joinSharedClub(
       await updateDoc(memberRef, { displayName });
     }
 
-    saveDeviceName(displayName);
-    saveActiveClubId(clubId);
     const clubData = clubSnap.data();
+    saveDeviceName(displayName);
+    upsertSavedClub({
+      id: clubId,
+      name: String(clubData.name || clubId),
+      isOwner: clubData.ownerUid === cleanDeviceId,
+    });
+    saveActiveClubId(clubId);
     return {
       ok: true,
       clubId,
@@ -666,6 +1362,11 @@ export async function reclaimClubOwner(params: {
 
     saveDeviceId(ownerUid);
     saveDeviceName(nextLabel);
+    upsertSavedClub({
+      id: clubId,
+      name: String(clubSnap.data().name || clubId),
+      isOwner: true,
+    });
 
     return {
       ok: true,

@@ -2170,10 +2170,21 @@ export const MatchView: React.FC<MatchViewProps> = React.memo(({
               </div>
             </div>
           )}
-          <div className="shrink-0 px-3.5 py-2 border-t border-white/[0.08] bg-[#0d0f14]/85 flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-white truncate">
-              Aim {targetText}
-            </span>
+          <div className="shrink-0 px-3.5 py-2 border-t border-white/[0.08] bg-[#0d0f14]/85 flex items-center justify-between gap-2.5">
+            {m.clockBonusTurn ? (
+              <div className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-400/45 flex flex-col justify-center animate-pulse">
+                <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-300 leading-tight truncate">
+                  Hot Hand · Until Miss
+                </span>
+                <span className="text-[11px] font-bold text-amber-100/90 leading-tight truncate">
+                  Aim {targetText}
+                </span>
+              </div>
+            ) : (
+              <span className="text-xs font-bold text-white truncate">
+                Aim {targetText}
+              </span>
+            )}
             <DartSlotRow slots={m.currentDarts} compact />
           </div>
         </section>

@@ -300,7 +300,7 @@ function buildModeStats(
           label: 'Rules',
           value:
             typeof ps.clockDoubleTripleSkips === 'boolean'
-              ? `${ps.clockDoubleTripleSkips ? 'Skips On' : 'No Skips'} · ${ps.clockBullDoubleOnly ? 'D-Bull' : 'Any Bull'}`
+              ? `${ps.clockDoubleTripleSkips ? 'Skips On' : 'No Skips'} · ${ps.clockBullDoubleOnly ? 'D-Bull' : 'Any Bull'}${ps.clockContinueOnThree ? ' · Hot Hand' : ''}`
               : 'Standard',
         },
       ],

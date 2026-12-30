@@ -590,6 +590,8 @@ export function createMatchState(
     turnHistory: [],
     clockBullDoubleOnly: Boolean(setup.clockBullDoubleOnly),
     clockDoubleTripleSkips: setup.clockDoubleTripleSkips !== false,
+    clockContinueOnThree: Boolean(setup.clockContinueOnThree),
+    clockBonusTurn: false,
     berTargets: [...bermudaTargets],
     bermudaVariant,
     scramStopperIdx: 0,

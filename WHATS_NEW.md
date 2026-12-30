@@ -22,3 +22,10 @@
 - Added a Victory Song Volume slider with a live Preview button in Settings
 - Kept Daily Practice Doubles Clock stage results inside the single Daily Practice card in Recent Practice instead of creating a duplicate Doubles Clock entry
 - Made JDC Benchmark Test color tiers stand out clearly with colored tier badges across the test screen, details modal, and Recent Practice list
+- Protected club membership from unexpected disconnects when opening the app offline or after app updates
+- Added a Your Clubs list in Shared Club Sync so any club you create or join stays saved for one-tap rejoining even after leaving
+- Added automatic offline club queueing so matches and practice played offline are temporarily stored on your device, uploaded to your club as soon as you are online, and removed from the device afterward
+- Added a "Hot Hand" pre-game option in Around the Clock where hitting all 3 darts lets you keep throwing until you miss
+
+
+

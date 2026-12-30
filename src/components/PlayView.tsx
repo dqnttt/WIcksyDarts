@@ -1069,7 +1069,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   {setup.clockDoubleTripleSkips !== false ? 'Skips On' : 'No Skips'}
                 </button>
               </div>
-              <div className="pt-3 flex items-center justify-between gap-3">
+              <div className="py-3 flex items-center justify-between gap-3">
                 <div>
                   <div className="text-sm font-bold text-white">Bull finish</div>
                   <p className="text-xs text-zinc-400">Require Double Bull to win</p>
@@ -1084,6 +1084,27 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   }`}
                 >
                   {setup.clockBullDoubleOnly ? 'Double Only' : 'Any Bull'}
+                </button>
+              </div>
+              <div className="pt-3 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-white">Hot Hand</div>
+                  <p className="text-xs text-zinc-400">
+                    Hit all 3 in a visit to keep throwing until you miss
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSetup({ clockContinueOnThree: !setup.clockContinueOnThree })
+                  }
+                  className={`px-3.5 py-2.5 rounded-lg border text-xs font-bold min-h-[42px] shrink-0 transition-colors ${
+                    setup.clockContinueOnThree
+                      ? 'accent-soft accent-text'
+                      : 'surface-inset text-zinc-400'
+                  }`}
+                >
+                  {setup.clockContinueOnThree ? 'Hot Hand' : 'Standard 3'}
                 </button>
               </div>
             </motion.div>

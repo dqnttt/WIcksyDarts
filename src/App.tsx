@@ -31,14 +31,26 @@ import {
   type ClubInfo,
   type ClubMemberInfo,
   type ClubPlayerDoc,
+  type QueuedClubUpload,
+  type SavedClubEntry,
+  clearClubOutboxForClub,
   clubPlayerDocToProfile,
   createSharedClub,
   deleteClubMatch,
   deleteClubPlayer,
   deleteClubPracticeSession,
+  enqueueClubMatch,
+  enqueueClubPractice,
+  flushClubOutbox,
+  getCachedClubSnapshot,
+  getClubOutbox,
   getOrCreateDeviceId,
   getSavedClubId,
+  getSavedClubsList,
   getSavedDeviceName,
+  hydrateCachedClubSnapshot,
+  hydrateClubOutbox,
+  hydrateDurableClubState,
   joinSharedClub,
   leaveSharedClub,
   normalizeClubCodeInput,
@@ -46,18 +58,19 @@ import {
   reassignClubPracticePlayer,
   reclaimClubOwner,
   removeClubMember,
+  removeClubOutboxItems,
+  removeSavedClub,
   restoreClubMatch,
   restoreClubPlayer,
   sanitizeId,
-  saveActiveClubId,
+  saveCachedClubSnapshot,
   saveDeviceName,
   softDeleteClubMatch,
   softDeleteClubPlayer,
   updateClubMatch,
   updateClubPlayerOrder,
-  uploadClubMatch,
-  uploadClubPracticeSession,
   upsertClubPlayer,
+  upsertSavedClub,
 } from './clubSync';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getNewlyUnlockedBadges } from './achievements';
@@ -372,6 +385,7 @@ export default function App() {
     mode: 'x01',
     clockBullDoubleOnly: false,
     clockDoubleTripleSkips: true,
+    clockContinueOnThree: false,
     shanghaiMaxRounds: 7,
     bermudaVariant: 'classic',
     x01Score: 501,
@@ -495,14 +509,26 @@ export default function App() {
   const [deviceId, setDeviceId] = useState<string>(() => getOrCreateDeviceId());
   const [deviceName, setDeviceName] = useState<string>(() => getSavedDeviceName());
   const [activeClubId, setActiveClubId] = useState<string>(() => getSavedClubId());
-  const [activeClub, setActiveClub] = useState<ClubInfo | null>(null);
+  const [savedClubs, setSavedClubs] = useState<SavedClubEntry[]>(() => getSavedClubsList());
+  const [clubOutbox, setClubOutbox] = useState<QueuedClubUpload[]>(() => getClubOutbox());
+  const [activeClub, setActiveClub] = useState<ClubInfo | null>(() => {
+    const cid = getSavedClubId();
+    return cid ? getCachedClubSnapshot(cid)?.club ?? null : null;
+  });
   const [clubMembers, setClubMembers] = useState<ClubMemberInfo[]>([]);
-  const [clubPlayerDocs, setClubPlayerDocs] = useState<ClubPlayerDoc[]>([]);
+  const [clubPlayerDocs, setClubPlayerDocs] = useState<ClubPlayerDoc[]>(() => {
+    const cid = getSavedClubId();
+    return cid ? getCachedClubSnapshot(cid)?.players ?? [] : [];
+  });
   const [clubMatches, setClubMatches] = useState<Array<MatchHistoryItem & { recordedByUid?: string }>>([]);
   const [clubPracticeSessions, setClubPracticeSessions] = useState<
     Array<PracticeSessionRecord & { recordedByUid?: string }>
   >([]);
-  const [clubLoaded, setClubLoaded] = useState(false);
+  const [clubLoaded, setClubLoaded] = useState<boolean>(() => {
+    const cid = getSavedClubId();
+    return Boolean(cid && getCachedClubSnapshot(cid));
+  });
+  const [clubUnavailable, setClubUnavailable] = useState(false);
   const [clubSyncOpen, setClubSyncOpen] = useState(false);
   const [clubBusy, setClubBusy] = useState(false);
   const [pendingClubCode, setPendingClubCode] = useState<string>(() => {
@@ -524,10 +550,25 @@ export default function App() {
     () => clubPlayerDocs.filter((cp) => !cp.deletedAt),
     [clubPlayerDocs]
   );
-  const activeClubMatches = useMemo(
-    () => clubMatches.filter((m) => !m.deletedAt),
-    [clubMatches]
+
+  const pendingOutboxForClub = useMemo(
+    () => (activeClubId ? clubOutbox.filter((q) => q.clubId === activeClubId) : []),
+    [activeClubId, clubOutbox]
   );
+
+  const activeClubMatches = useMemo(() => {
+    const base = clubMatches.filter((m) => !m.deletedAt);
+    const queuedMatches = pendingOutboxForClub
+      .filter((q): q is Extract<QueuedClubUpload, { kind: 'match' }> => q.kind === 'match')
+      .map((q) => q.payload);
+    if (queuedMatches.length === 0) return base;
+    const seenIds = new Set(clubMatches.map((m) => sanitizeId(m.id, 80)));
+    const extra = queuedMatches.filter((m) => !seenIds.has(sanitizeId(m.id, 80)));
+    if (extra.length === 0) return base;
+    return [...extra, ...base].sort(
+      (a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0)
+    );
+  }, [clubMatches, pendingOutboxForClub]);
 
   const syncedClubPlayers = useMemo(() => {
     const order = activeClub?.playerOrder;
@@ -575,13 +616,22 @@ export default function App() {
     }
     return pruneExpiredTrash(trashBin, now).players.sort((a, b) => b.deletedAt - a.deletedAt);
   }, [isClubMode, clubPlayerDocs, activeClubMatches, trashBin]);
-  const activePracticeSessions = useMemo(
-    () =>
-      (isClubMode ? clubPracticeSessions : practiceStore.sessions).filter((s) =>
-        isActivePracticeKind(s.kind)
-      ),
-    [isClubMode, clubPracticeSessions, practiceStore.sessions]
-  );
+  const activePracticeSessions = useMemo(() => {
+    const source = isClubMode ? clubPracticeSessions : practiceStore.sessions;
+    const base = source.filter((s) => isActivePracticeKind(s.kind));
+    if (!isClubMode) return base;
+    const queuedPractice = pendingOutboxForClub
+      .filter((q): q is Extract<QueuedClubUpload, { kind: 'practice' }> => q.kind === 'practice')
+      .map((q) => q.payload)
+      .filter((s) => isActivePracticeKind(s.kind));
+    if (queuedPractice.length === 0) return base;
+    const seenIds = new Set(base.map((s) => sanitizeId(s.id, 80)));
+    const extra = queuedPractice.filter((s) => !seenIds.has(sanitizeId(s.id, 80)));
+    if (extra.length === 0) return base;
+    return [...extra, ...base].sort(
+      (a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0)
+    );
+  }, [isClubMode, clubPracticeSessions, practiceStore.sessions, pendingOutboxForClub]);
   const activePracticeBestsByPlayer = useMemo(
     () => computePracticeBestsFromSessions(activePracticeSessions),
     [activePracticeSessions]
@@ -849,16 +899,28 @@ export default function App() {
 
   const handleDeletePracticeSession = useCallback(
     (id: string) => {
-      if (isClubMode && activeClubId) {
+      if (activeClubId && (isClubMode || clubOutbox.some((q) => q.clubId === activeClubId && sanitizeId(q.id, 80) === sanitizeId(id, 80)))) {
+        const queuedMatch = clubOutbox.some(
+          (q) => q.clubId === activeClubId && q.kind === 'practice' && sanitizeId(q.id, 80) === sanitizeId(id, 80)
+        );
+        if (queuedMatch) {
+          setClubOutbox(removeClubOutboxItems(activeClubId, [id]));
+        }
         deleteClubPracticeSession(activeClubId, id)
           .then(() => showToast('Practice session deleted from club'))
-          .catch(() => showToast('Could not delete practice session', true));
+          .catch(() => {
+            if (queuedMatch) {
+              showToast('Offline practice session removed');
+            } else {
+              showToast('Could not delete practice session', true);
+            }
+          });
         return;
       }
       setPracticeStore((prev) => deletePracticeSessionFromStore(prev, id));
       showToast('Practice session deleted');
     },
-    [isClubMode, activeClubId, showToast]
+    [isClubMode, activeClubId, clubOutbox, showToast]
   );
 
   const handleReassignPracticeSession = useCallback(
@@ -969,6 +1031,109 @@ export default function App() {
     }
   }, [isTvStandalone, pendingClubCode]);
 
+  // Restore club identity, active club ID, saved clubs, and offline outbox from IndexedDB/native storage
+  useEffect(() => {
+    if (isTvStandalone) return;
+    let active = true;
+    void hydrateDurableClubState()
+      .then((restored) => {
+        if (!active) return;
+        if (restored.deviceId) setDeviceId(restored.deviceId);
+        if (restored.deviceName) setDeviceName(restored.deviceName);
+        if (restored.activeClubId) setActiveClubId(restored.activeClubId);
+        if (restored.savedClubs) setSavedClubs(restored.savedClubs);
+      })
+      .catch(() => {
+        // ignore hydration failure
+      });
+    void hydrateClubOutbox()
+      .then((merged) => {
+        if (active) setClubOutbox(merged);
+      })
+      .catch(() => {
+        // ignore outbox hydration failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [isTvStandalone]);
+
+  const outboxFlushRef = useRef<Promise<{ uploaded: number; remaining: number; offline: boolean }> | null>(null);
+  const clubMatchesRef = useRef(clubMatches);
+  clubMatchesRef.current = clubMatches;
+  const clubPracticeRef = useRef(clubPracticeSessions);
+  clubPracticeRef.current = clubPracticeSessions;
+
+  const syncClubOutbox = useCallback(
+    async (
+      targetClubId?: string,
+      options?: { silent?: boolean; forceToastOnOffline?: boolean }
+    ) => {
+      const cid = targetClubId ?? activeClubIdRef.current;
+      if (!cid) {
+        return { uploaded: 0, uploadedMatches: 0, uploadedPractice: 0, remaining: 0, offline: false };
+      }
+      if (outboxFlushRef.current) {
+        await outboxFlushRef.current;
+        const remainingNow = getClubOutbox().filter((q) => q.clubId === cid).length;
+        return {
+          uploaded: 0,
+          uploadedMatches: 0,
+          uploadedPractice: 0,
+          remaining: remainingNow,
+          offline: typeof navigator !== 'undefined' && navigator.onLine === false,
+        };
+      }
+      const p = flushClubOutbox({
+        clubId: cid,
+        existingMatchIds: new Set(clubMatchesRef.current.map((m) => sanitizeId(m.id, 80))),
+        existingPracticeIds: new Set(clubPracticeRef.current.map((s) => sanitizeId(s.id, 80))),
+      });
+      outboxFlushRef.current = p;
+      try {
+        const res = await p;
+        setClubOutbox(getClubOutbox());
+        if (!options?.silent && res.uploaded > 0) {
+          showToast(
+            `Uploaded ${res.uploaded} offline ${res.uploaded === 1 ? 'session' : 'sessions'} to club`
+          );
+        } else if (options?.forceToastOnOffline && res.remaining > 0 && res.offline) {
+          showToast('Still offline — games will upload automatically when connected');
+        }
+        return res;
+      } finally {
+        outboxFlushRef.current = null;
+      }
+    },
+    [showToast]
+  );
+
+  // Flush any temporarily queued offline games automatically whenever online or app comes to foreground
+  useEffect(() => {
+    if (isTvStandalone || !activeClubId) return;
+    void syncClubOutbox(activeClubId);
+    const onOnline = () => {
+      void syncClubOutbox(activeClubId);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncClubOutbox(activeClubId);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isTvStandalone, activeClubId, syncClubOutbox]);
+
+  // Persist local offline club snapshot whenever live club info + players are available
+  useEffect(() => {
+    if (isTvStandalone || !activeClubId || !activeClub || !clubLoaded) return;
+    saveCachedClubSnapshot(activeClubId, activeClub, clubPlayerDocs);
+  }, [isTvStandalone, activeClubId, activeClub, clubLoaded, clubPlayerDocs]);
+
   // Subscribe to active club metadata, members, players, and append-only match log
   useEffect(() => {
     if (isTvStandalone || !activeClubId) {
@@ -978,11 +1143,35 @@ export default function App() {
       setClubMatches([]);
       setClubPracticeSessions([]);
       setClubLoaded(false);
+      setClubUnavailable(false);
       return;
     }
 
-    let clubReady = false;
-    let playersReady = false;
+    let cancelled = false;
+    const syncCached = getCachedClubSnapshot(activeClubId);
+    let clubReady = Boolean(syncCached);
+    let playersReady = Boolean(syncCached);
+    if (syncCached) {
+      setActiveClub(syncCached.club);
+      setClubPlayerDocs(syncCached.players);
+      setClubLoaded(true);
+    } else {
+      setClubLoaded(false);
+      void hydrateCachedClubSnapshot(activeClubId).then((hydrated) => {
+        if (cancelled || !hydrated) return;
+        if (!clubReady) {
+          setActiveClub(hydrated.club);
+          clubReady = true;
+        }
+        if (!playersReady) {
+          setClubPlayerDocs(hydrated.players);
+          playersReady = true;
+        }
+        setClubLoaded(true);
+      });
+    }
+
+    setClubUnavailable(false);
     const updateReady = () => {
       if (clubReady && playersReady) setClubLoaded(true);
     };
@@ -990,17 +1179,32 @@ export default function App() {
     const unsubClub = onSnapshot(
       doc(db, 'clubs', activeClubId),
       (snap) => {
-        clubReady = true;
         if (snap.exists()) {
-          setActiveClub(snap.data() as ClubInfo);
-        } else {
+          clubReady = true;
+          const info = snap.data() as ClubInfo;
+          setActiveClub(info);
+          setClubUnavailable(false);
+          setSavedClubs(
+            upsertSavedClub({
+              id: activeClubId,
+              name: info.name,
+              isOwner: info.ownerUid === deviceIdRef.current,
+            })
+          );
+          updateReady();
+          if (!snap.metadata.fromCache) {
+            void syncClubOutbox(activeClubId);
+          }
+        } else if (!snap.metadata.fromCache) {
+          // Server explicitly reported club missing — never wipe saved activeClubId silently
+          clubReady = false;
           setActiveClub(null);
-          saveActiveClubId('');
-          setActiveClubId('');
+          setClubLoaded(false);
+          setClubUnavailable(true);
         }
-        updateReady();
       },
       (err) => {
+        setClubUnavailable(true);
         handleFirestoreError(err, OperationType.GET, `clubs/${activeClubId}`);
       }
     );
@@ -1018,9 +1222,11 @@ export default function App() {
     const unsubPlayers = onSnapshot(
       query(collection(db, 'clubs', activeClubId, 'players'), limit(50)),
       (snap) => {
-        playersReady = true;
-        setClubPlayerDocs(snap.docs.map((d) => d.data() as ClubPlayerDoc));
-        updateReady();
+        if (snap.docs.length > 0 || !snap.metadata.fromCache) {
+          playersReady = true;
+          setClubPlayerDocs(snap.docs.map((d) => d.data() as ClubPlayerDoc));
+          updateReady();
+        }
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, `clubs/${activeClubId}/players`);
@@ -1060,13 +1266,14 @@ export default function App() {
     );
 
     return () => {
+      cancelled = true;
       unsubClub();
       unsubMembers();
       unsubPlayers();
       unsubMatches();
       unsubPractice();
     };
-  }, [isTvStandalone, activeClubId]);
+  }, [isTvStandalone, activeClubId, syncClubOutbox]);
 
   // Keep selectedPlayerIds valid when switching between local & shared club rosters
   useEffect(() => {
@@ -1695,7 +1902,9 @@ export default function App() {
 
         const nextHistory = [entry, ...historyRef.current].slice(0, 300);
         const clubIdForRollback =
-          clubModeNow && activeClubIdRef.current ? activeClubIdRef.current : null;
+          activeClubIdRef.current && (clubModeNow || Boolean(getCachedClubSnapshot(activeClubIdRef.current)))
+            ? activeClubIdRef.current
+            : null;
         const rollbackRecord: NonNullable<typeof lastFinishRollbackRef.current> = {
           historyEntryId: entry.id,
           prevPlayers,
@@ -1707,17 +1916,18 @@ export default function App() {
           cancelled: false,
         };
         if (clubIdForRollback) {
-          rollbackRecord.uploadPromise = uploadClubMatch(
-            clubIdForRollback,
-            deviceIdRef.current,
-            entry
-          ).catch((err) => {
-            console.error('Club match sync failed:', err);
-            if (rollbackRecord.cancelled) return;
-            setHistory(nextHistory);
-            persistHistory(nextHistory);
-            showToast('Match saved locally; club sync failed', true);
-          });
+          setClubOutbox(enqueueClubMatch(clubIdForRollback, deviceIdRef.current, entry));
+          rollbackRecord.uploadPromise = syncClubOutbox(clubIdForRollback, { silent: true })
+            .then((res) => {
+              if (rollbackRecord.cancelled) return;
+              if (res.remaining > 0) {
+                showToast('Saved temporarily offline · Will upload to club when online');
+              }
+            })
+            .catch(() => {
+              if (rollbackRecord.cancelled) return;
+              showToast('Saved temporarily offline · Will upload to club when online');
+            });
         } else {
           setHistory(nextHistory);
           persistHistory(nextHistory);
@@ -1866,9 +2076,10 @@ export default function App() {
       if (rollback.clubId) {
         const clubId = rollback.clubId;
         const entryId = rollback.historyEntryId;
+        setClubOutbox(removeClubOutboxItems(clubId, [entryId]));
         const deleteAfterUpload = () => {
           deleteClubMatch(clubId, entryId).catch(() => {
-            showToast('Could not remove match from club sync', true);
+            // If offline and never uploaded, outbox removal already undid it
           });
         };
         if (rollback.uploadPromise) {
@@ -3029,6 +3240,7 @@ export default function App() {
                 clockStep: mp.clockStep,
                 clockDoubleTripleSkips: next.clockDoubleTripleSkips !== false,
                 clockBullDoubleOnly: Boolean(next.clockBullDoubleOnly),
+                clockContinueOnThree: Boolean(next.clockContinueOnThree),
               }
             : {}),
           targetHits: mp.targetHits || 0,
@@ -3096,6 +3308,7 @@ export default function App() {
       p.hitMap = recordDartToHitMap(p.hitMap ?? createEmptyHitMap(), num, mult);
 
       let extraTurnPoints = next.turnPoints || 0;
+      let clockHit = false;
 
       if (next.mode === 'clock') {
         const wanted = p.clockStep <= 20 ? p.clockStep : 25;
@@ -3104,6 +3317,7 @@ export default function App() {
           if (num === 25 && next.clockBullDoubleOnly && mult < 2) {
             showToast('Need a Double Bull to finish!', true);
           } else {
+            clockHit = true;
             const allowSkips = next.clockDoubleTripleSkips !== false;
             const stepGain = allowSkips ? mult : 1;
             p.clockStep += stepGain;
@@ -3119,12 +3333,15 @@ export default function App() {
                 mult === 2 ? 'bullseye' : 'bull'
               );
               next.currentDarts = [];
+              next.turnMults = [];
               next.turnPoints = 0;
+              next.clockBonusTurn = false;
               finishExtraMatch(next, p);
               return;
             }
           }
         }
+        next.turnMults = [...(next.turnMults || []), clockHit ? 1 : 0];
       } else if (next.mode === 'shanghai') {
         if (num === next.round) {
           const dartPts = num * mult;
@@ -3244,8 +3461,95 @@ export default function App() {
       emitImpact(extraImpact);
       next.multiplier = 1;
 
+      const clockMissedInBonus =
+        next.mode === 'clock' && Boolean(next.clockBonusTurn) && !clockHit;
+      const clockThreeHits =
+        next.mode === 'clock' &&
+        Boolean(next.clockContinueOnThree) &&
+        next.currentDarts.length === 3 &&
+        next.turnMults.length === 3 &&
+        next.turnMults.every((v) => v > 0);
+
+      if (clockThreeHits) {
+        const wasBonus = Boolean(next.clockBonusTurn);
+        if (p.clockStep <= 20) {
+          emitCalloutVoice(`On ${p.clockStep}!`, 'normal', `score_${p.clockStep}`);
+        } else if (next.clockBullDoubleOnly) {
+          emitCalloutVoice('Need double bull!', 'normal', 'need_double_bull');
+        } else {
+          emitCalloutVoice('On Bull!', 'normal', 'bull');
+        }
+        triggerBurst(
+          wasBonus ? '3 MORE!' : '3 / 3!',
+          wasBonus ? `${p.name} keeps going!` : `${p.name} throws until miss`,
+          'gold'
+        );
+        showToast(
+          wasBonus
+            ? `Another 3 hits! ${p.name} keeps throwing`
+            : `All 3 hit! ${p.name} keeps throwing until a miss`
+        );
+        if (!Array.isArray(next.turnHistory)) next.turnHistory = [];
+        next.turnHistory = [
+          ...next.turnHistory,
+          {
+            playerId: p.id,
+            playerName: p.name,
+            playerColor: p.color,
+            darts: [...next.currentDarts],
+            total: extraTurnPoints,
+            note: `Step ${p.clockStep <= 20 ? p.clockStep : 'BULL'} · 3/3`,
+          },
+        ].slice(-120);
+        next.currentDarts = [];
+        next.turnMults = [];
+        next.turnPoints = 0;
+        next.clockBonusTurn = true;
+        commitLocalMatch(next);
+        return;
+      }
+
+      if (clockMissedInBonus) {
+        if (p.clockStep <= 20) {
+          emitCalloutVoice(`On ${p.clockStep}!`, 'normal', `score_${p.clockStep}`);
+        } else if (next.clockBullDoubleOnly) {
+          emitCalloutVoice('Need double bull!', 'normal', 'need_double_bull');
+        } else {
+          emitCalloutVoice('On Bull!', 'normal', 'bull');
+        }
+        showToast(`Missed! ${p.name}'s streak ends`, true);
+        if (!Array.isArray(next.turnHistory)) next.turnHistory = [];
+        next.turnHistory = [
+          ...next.turnHistory,
+          {
+            playerId: p.id,
+            playerName: p.name,
+            playerColor: p.color,
+            darts: [...next.currentDarts],
+            total: extraTurnPoints,
+            note: `Step ${p.clockStep <= 20 ? p.clockStep : 'BULL'} · Ended`,
+          },
+        ].slice(-120);
+        next.currentDarts = [];
+        next.turnMults = [];
+        next.turnPoints = 0;
+        next.clockBonusTurn = false;
+        const nextIdx = (next.turnIndex + 1) % next.players.length;
+        if (nextIdx === 0) {
+          if (next.round >= next.maxRounds) {
+            finishExtraMatch(next);
+            return;
+          }
+          next.round += 1;
+        }
+        next.turnIndex = nextIdx;
+        commitLocalMatch(next);
+        return;
+      }
+
       if (next.currentDarts.length === 3) {
         if (next.mode === 'clock') {
+          next.clockBonusTurn = false;
           if (p.clockStep <= 20) {
             emitCalloutVoice(`On ${p.clockStep}!`, 'normal', `score_${p.clockStep}`);
           } else if (next.clockBullDoubleOnly) {
@@ -3773,9 +4077,21 @@ export default function App() {
         return;
       }
       if (isClubMode && activeClubId) {
+        const wasQueued = clubOutbox.some(
+          (q) => q.clubId === activeClubId && q.kind === 'match' && sanitizeId(q.id, 80) === sanitizeId(item.id, 80)
+        );
+        if (wasQueued) {
+          setClubOutbox(removeClubOutboxItems(activeClubId, [item.id]));
+        }
         softDeleteClubMatch(activeClubId, item.id, deviceId)
           .then(() => showToast('Match moved to Recently Deleted (30d)'))
-          .catch(() => showToast('Could not remove match from club', true));
+          .catch(() => {
+            if (wasQueued) {
+              showToast('Offline match removed');
+            } else {
+              showToast('Could not remove match from club', true);
+            }
+          });
         return;
       }
       const next = history.filter((h) => h.id !== item.id);
@@ -3923,24 +4239,27 @@ export default function App() {
 
   const handleSavePastCamden = useCallback(
     (item: MatchHistoryItem) => {
-      const clubModeNow = isClubModeRef.current && Boolean(activeClubIdRef.current);
+      const activeCid = activeClubIdRef.current;
+      const clubModeNow = Boolean(activeCid && (isClubModeRef.current || getCachedClubSnapshot(activeCid)));
       const nextHistory = [item, ...historyRef.current].slice(0, 300);
-      if (clubModeNow && activeClubIdRef.current) {
-        uploadClubMatch(activeClubIdRef.current, deviceIdRef.current, item)
-          .then(() => showToast(`Saved ${item.title} to Championship Hall`))
-          .catch((err) => {
-            console.error('Club Camden match sync failed:', err);
-            setHistory(nextHistory);
-            persistHistory(nextHistory);
-            showToast('Saved locally; club sync failed', true);
-          });
+      if (clubModeNow && activeCid) {
+        setClubOutbox(enqueueClubMatch(activeCid, deviceIdRef.current, item));
+        void syncClubOutbox(activeCid, { silent: true })
+          .then((res) => {
+            if (res.remaining > 0) {
+              showToast(`Saved ${item.title} offline · Will upload to club when online`);
+            } else {
+              showToast(`Saved ${item.title} to Championship Hall`);
+            }
+          })
+          .catch(() => showToast(`Saved ${item.title} offline · Will upload to club when online`));
       } else {
         setHistory(nextHistory);
         persistHistory(nextHistory);
         showToast(`Saved ${item.title} to Championship Hall`);
       }
     },
-    [showToast]
+    [showToast, syncClubOutbox]
   );
 
   const handleUpdateMatch = useCallback(
@@ -4147,6 +4466,8 @@ export default function App() {
           includeLocalData: includeLocal,
         });
         setActiveClubId(clubId);
+        setClubUnavailable(false);
+        setSavedClubs(getSavedClubsList());
         showToast(`Club created · Code ${clubId}`);
       } catch {
         showToast('Could not create shared club', true);
@@ -4170,7 +4491,9 @@ export default function App() {
           return;
         }
         setPendingClubCode('');
+        setClubUnavailable(false);
         setActiveClubId(res.clubId);
+        setSavedClubs(getSavedClubsList());
         showToast(res.message);
       } catch {
         showToast('Could not join club. Check the code and try again.', true);
@@ -4223,14 +4546,35 @@ export default function App() {
     setClubBusy(true);
     try {
       await leaveSharedClub(deviceId, activeClubId, myRole);
+      setClubOutbox(clearClubOutboxForClub(activeClubId));
       setActiveClubId('');
-      showToast('Left club · Using local device stats');
+      setClubUnavailable(false);
+      setSavedClubs(getSavedClubsList());
+      showToast('Left club · Saved in Your Clubs');
     } catch {
       showToast('Could not leave club', true);
     } finally {
       setClubBusy(false);
     }
   }, [deviceId, activeClubId, clubMembers, showToast]);
+
+  const handleSyncPendingClubUploads = useCallback(async () => {
+    if (!activeClubId) return;
+    setClubBusy(true);
+    try {
+      await syncClubOutbox(activeClubId, { forceToastOnOffline: true });
+    } finally {
+      setClubBusy(false);
+    }
+  }, [activeClubId, syncClubOutbox]);
+
+  const handleRemoveSavedClub = useCallback(
+    (clubIdToRemove: string) => {
+      setSavedClubs(removeSavedClub(clubIdToRemove));
+      showToast('Removed club from saved list');
+    },
+    [showToast]
+  );
 
   const handleReclaimClubOwner = useCallback(async () => {
     if (!activeClubId) return;
@@ -4247,6 +4591,7 @@ export default function App() {
       }
       setDeviceId(res.ownerUid);
       if (res.displayName) setDeviceName(res.displayName);
+      setSavedClubs(getSavedClubsList());
       showToast(res.message);
     } catch {
       showToast('Could not reclaim owner on this phone', true);
@@ -4845,7 +5190,8 @@ export default function App() {
                       const extras = extraSessions ?? [];
                       const prevStore = practiceStoreRef.current;
                       const clubId =
-                        isClubModeRef.current && activeClubIdRef.current
+                        activeClubIdRef.current &&
+                        (isClubModeRef.current || Boolean(getCachedClubSnapshot(activeClubIdRef.current)))
                           ? activeClubIdRef.current
                           : null;
                       const rollbackRecord: NonNullable<typeof lastPracticeRollbackRef.current> = {
@@ -4867,17 +5213,21 @@ export default function App() {
                         setPracticeStore((prev) =>
                           deleteSavedPracticeFromStore(prev, activePractice.saveId)
                         );
-                        rollbackRecord.uploadPromise = Promise.all([
-                          uploadClubPracticeSession(clubId, deviceIdRef.current, record),
-                          ...extras.map((extra) =>
-                            uploadClubPracticeSession(clubId, deviceIdRef.current, extra.record)
-                          ),
-                        ])
-                          .then(() => undefined)
+                        enqueueClubPractice(clubId, deviceIdRef.current, record);
+                        for (const extra of extras) {
+                          enqueueClubPractice(clubId, deviceIdRef.current, extra.record);
+                        }
+                        setClubOutbox(getClubOutbox());
+                        rollbackRecord.uploadPromise = syncClubOutbox(clubId, { silent: true })
+                          .then((res) => {
+                            if (rollbackRecord.cancelled) return;
+                            if (res.remaining > 0) {
+                              showToast('Practice saved offline · Will upload to club when online');
+                            }
+                          })
                           .catch(() => {
                             if (rollbackRecord.cancelled) return;
-                            showToast('Could not sync practice to club — saved locally', true);
-                            setPracticeStore(applyLocal);
+                            showToast('Practice saved offline · Will upload to club when online');
                           });
                       } else {
                         setPracticeStore(applyLocal);
@@ -4892,11 +5242,12 @@ export default function App() {
                       const allIds = [sessionId, ...rollback.extraSessionIds];
                       if (rollback.clubId) {
                         const clubId = rollback.clubId;
+                        setClubOutbox(removeClubOutboxItems(clubId, allIds));
                         const removeRemote = () => {
                           Promise.all(
                             allIds.map((id) => deleteClubPracticeSession(clubId, id))
                           ).catch(() => {
-                            showToast('Could not remove practice from club sync', true);
+                            // If offline and never uploaded, outbox removal already undid it
                           });
                         };
                         if (rollback.uploadPromise) {
@@ -5753,10 +6104,14 @@ export default function App() {
             deviceId={deviceId}
             deviceName={deviceName}
             activeClub={isClubMode ? activeClub : null}
+            pendingClubId={activeClubId}
+            clubUnavailable={clubUnavailable}
+            savedClubs={savedClubs}
             members={clubMembers}
             syncedPlayerCount={clubPlayerDocs.length}
-            syncedMatchCount={clubMatches.length}
-            syncedPracticeCount={clubPracticeSessions.length}
+            syncedMatchCount={activeClubMatches.length}
+            syncedPracticeCount={activePracticeSessions.length}
+            pendingUploadsCount={pendingOutboxForClub.length}
             localExtraPlayersCount={localExtraCounts.players}
             localExtraMatchesCount={localExtraCounts.matches}
             localExtraPracticeCount={localExtraCounts.practice}
@@ -5764,7 +6119,9 @@ export default function App() {
             busy={clubBusy}
             onCreateClub={handleCreateClub}
             onJoinClub={handleJoinClub}
+            onRemoveSavedClub={handleRemoveSavedClub}
             onPushLocal={handlePushLocalToClub}
+            onSyncPendingUploads={handleSyncPendingClubUploads}
             onLeaveClub={handleLeaveClub}
             onReclaimOwner={handleReclaimClubOwner}
             onRemoveMember={handleRemoveClubMember}
