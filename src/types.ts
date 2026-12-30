@@ -179,6 +179,7 @@ export interface AppSettings {
   showTournamentBracket?: boolean;
   compactScoring?: boolean;
   victoryMusicEnabled?: boolean;
+  victoryMusicVolume?: number;
   lowPowerMode?: boolean;
   defaultPlayerId?: string;
   gradientSpeed?: number;

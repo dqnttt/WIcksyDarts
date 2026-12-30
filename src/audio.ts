@@ -104,6 +104,7 @@ class SoundEngine {
   enabled = true;
   hapticsEnabled = true;
   victoryMusicEnabled = true;
+  victoryMusicVolume = 1.0;
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private unlockBound = false;
@@ -576,8 +577,39 @@ class SoundEngine {
     this.stopVictorySong();
   }
 
+  private getVictoryVolume(): number {
+    return typeof this.victoryMusicVolume === 'number' && Number.isFinite(this.victoryMusicVolume)
+      ? Math.max(0, Math.min(1, this.victoryMusicVolume))
+      : 1.0;
+  }
+
+  setVictoryVolume(volume: number): void {
+    const clamped =
+      typeof volume === 'number' && Number.isFinite(volume)
+        ? Math.max(0, Math.min(1, volume))
+        : 1.0;
+    this.victoryMusicVolume = clamped;
+    if (this.victoryGain && this.ctx) {
+      try {
+        this.victoryGain.gain.setValueAtTime(clamped, this.ctx.currentTime);
+      } catch {
+        // ignore
+      }
+    }
+    if (this.victoryAudio) {
+      try {
+        this.victoryAudio.volume = clamped;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   playVictorySong(): void {
-    if (!this.enabled || !this.victoryMusicEnabled || typeof window === 'undefined') return;
+    const vol = this.getVictoryVolume();
+    if (!this.enabled || !this.victoryMusicEnabled || vol <= 0 || typeof window === 'undefined') {
+      return;
+    }
     this.stopVictorySong();
     const token = this.victoryPlayToken;
     const url = buildVictorySongUrl();
@@ -589,7 +621,7 @@ class SoundEngine {
           if (token !== this.victoryPlayToken || !this.enabled || !this.victoryMusicEnabled) return;
           const src = ctx.createBufferSource();
           const gain = ctx.createGain();
-          gain.gain.setValueAtTime(1.0, ctx.currentTime);
+          gain.gain.setValueAtTime(this.getVictoryVolume(), ctx.currentTime);
           src.buffer = this.victoryBuffer;
           src.connect(gain);
           gain.connect(ctx.destination);
@@ -622,7 +654,7 @@ class SoundEngine {
     try {
       const audio = new Audio(url);
       this.victoryAudio = audio;
-      audio.volume = 1.0;
+      audio.volume = this.getVictoryVolume();
       audio.onended = () => {
         if (this.victoryAudio === audio) this.victoryAudio = null;
       };
@@ -639,7 +671,7 @@ class SoundEngine {
               if (!ctx) return;
               const src = ctx.createBufferSource();
               const gain = ctx.createGain();
-              gain.gain.setValueAtTime(1.0, ctx.currentTime);
+              gain.gain.setValueAtTime(this.getVictoryVolume(), ctx.currentTime);
               src.buffer = buf;
               src.connect(gain);
               gain.connect(ctx.destination);

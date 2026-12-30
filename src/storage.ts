@@ -228,6 +228,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showTournamentBracket: true,
   compactScoring: true,
   victoryMusicEnabled: true,
+  victoryMusicVolume: 1.0,
   lowPowerMode: false,
   gradientSpeed: 1,
 };
@@ -613,6 +614,9 @@ function sanitizeImportedSettings(raw: unknown): Partial<AppSettings> | null {
   }
   if (typeof src.victoryMusicEnabled === 'boolean') {
     out.victoryMusicEnabled = src.victoryMusicEnabled;
+  }
+  if (typeof src.victoryMusicVolume === 'number' && Number.isFinite(src.victoryMusicVolume)) {
+    out.victoryMusicVolume = Math.max(0, Math.min(1, src.victoryMusicVolume));
   }
   if (typeof src.lowPowerMode === 'boolean') {
     out.lowPowerMode = src.lowPowerMode;

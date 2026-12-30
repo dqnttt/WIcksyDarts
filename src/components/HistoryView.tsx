@@ -5,7 +5,9 @@ import { isCamdenClassicMatch } from '../camden';
 import { matchHasHandicap } from '../engine';
 import {
   buildPracticeHeatmap,
+  getDailyCombineSessionTier,
   getPlayerColorPalette,
+  isLinkedDailyDoublesClockSession,
   type PracticeKind,
   type PracticeSessionRecord,
 } from '../practice';
@@ -172,6 +174,7 @@ const HistoryPracticeRow = memo<{
             ? 'Doubles Clock'
             : 'Scoring';
   const pal = getPlayerColorPalette(color);
+  const jdcTier = getDailyCombineSessionTier(rec);
 
   return (
     <motion.button
@@ -185,10 +188,23 @@ const HistoryPracticeRow = memo<{
       className="w-full text-left p-4 rounded-2xl border space-y-2 transition-transform"
     >
       <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-        <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: pal.text }}>
-          <KindIcon className="w-3.5 h-3.5" />
-          {kindLabel}
-        </span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: pal.text }}>
+            <KindIcon className="w-3.5 h-3.5" />
+            {kindLabel}
+          </span>
+          {jdcTier && (
+            <span
+              className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wide inline-flex items-center gap-1 shrink-0 ${jdcTier.bgClass} ${jdcTier.textClass} ${jdcTier.borderClass}`}
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0 border border-white/60"
+                style={{ backgroundColor: jdcTier.swatchHex }}
+              />
+              {jdcTier.id} Tier
+            </span>
+          )}
+        </div>
         <span className="font-mono-stat shrink-0">{rec.date}</span>
       </div>
 
@@ -212,7 +228,7 @@ const HistoryPracticeRow = memo<{
         <div className="text-right shrink-0">
           <div
             className="font-display text-2xl font-black tabular-nums leading-none"
-            style={{ color: pal.text }}
+            style={{ color: jdcTier ? jdcTier.hex : pal.text }}
           >
             {rec.primaryMetric}
           </div>
@@ -337,6 +353,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const filteredPractice = useMemo(
     () =>
       practiceSessions.filter((s) => {
+        if (isLinkedDailyDoublesClockSession(s)) return false;
         if (practiceKind !== 'all' && s.kind !== practiceKind) return false;
         if (practicePlayerId !== 'all' && s.playerId !== practicePlayerId) return false;
         return true;

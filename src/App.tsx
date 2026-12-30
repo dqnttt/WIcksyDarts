@@ -1105,6 +1105,11 @@ export default function App() {
     SoundFX.enabled = Boolean(settings.soundEnabled);
     SoundFX.hapticsEnabled = settings.hapticsEnabled !== false;
     SoundFX.victoryMusicEnabled = settings.victoryMusicEnabled !== false;
+    SoundFX.setVictoryVolume(
+      typeof settings.victoryMusicVolume === 'number' && Number.isFinite(settings.victoryMusicVolume)
+        ? settings.victoryMusicVolume
+        : 1.0
+    );
     VoiceCaller.enabled = Boolean(settings.voiceEnabled);
     VoiceCaller.voiceName = normalizeAnnouncerVoice(settings.voiceName);
     VoiceCaller.rate = typeof settings.voiceRate === 'number' ? settings.voiceRate : 1.0;

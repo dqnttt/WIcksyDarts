@@ -19,3 +19,6 @@
 - Replaced the Switch Club button with a red Leave Club button and confirmation prompt to prevent leaving by accident
 - Animated gradient app themes so colors flow continuously rightward like a wave across buttons, text, icons, borders, and background, with a wave speed slider and presets in Settings
 - Added a "Bed and Breakfast" announcer voice callout whenever a player hits 5, 20, and 1 (26)
+- Added a Victory Song Volume slider with a live Preview button in Settings
+- Kept Daily Practice Doubles Clock stage results inside the single Daily Practice card in Recent Practice instead of creating a duplicate Doubles Clock entry
+- Made JDC Benchmark Test color tiers stand out clearly with colored tier badges across the test screen, details modal, and Recent Practice list

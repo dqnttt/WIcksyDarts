@@ -21,12 +21,14 @@ import {
   DAILY_PRACTICE_CHECKOUT_MAX_SCORE,
   DAILY_PRACTICE_STANDARD_CHECKOUTS,
   getAdjacentBoardNumbers,
+  getDailyCombineSessionTier,
   getDailyCombineStatus,
   getDailyCombineTier,
   getDailyPracticeStatus,
   getDaysSinceLastBenchmark,
   getNextDailyCombineTier,
   getPlayerColorPalette,
+  isLinkedDailyDoublesClockSession,
   isValidCheckoutTarget,
   type PracticeKind,
   type PracticeStore,
@@ -128,7 +130,9 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
   const customValid = isValidCheckoutTarget(parsedCustom);
 
   const savedPractices = practiceStore.savedPractices ?? [];
-  const recentForPlayer = practiceStore.sessions.slice(0, 6);
+  const recentForPlayer = practiceStore.sessions
+    .filter((s) => !isLinkedDailyDoublesClockSession(s))
+    .slice(0, 6);
   const dailyPracticeStatus = getDailyPracticeStatus(practiceStore.sessions, effectivePlayerId);
   const dailyStatus = getDailyCombineStatus(practiceStore.sessions, effectivePlayerId);
   const daysSinceBenchmark = getDaysSinceLastBenchmark(practiceStore.sessions, effectivePlayerId);
@@ -548,13 +552,18 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
               {bestDailyScore !== null && (
                 <div className="text-right shrink-0 tabular-nums">
                   <div className="text-[10px] text-zinc-400">Best Tier</div>
-                  <div
-                    className="font-display text-xl font-black leading-tight mt-0.5"
-                    style={{ color: dailyTierInfo.current.hex }}
-                  >
-                    {dailyTierInfo.current.id}
+                  <div className="mt-1 flex justify-end">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-md border text-xs font-extrabold uppercase tracking-wide inline-flex items-center gap-1.5 ${dailyTierInfo.current.bgClass} ${dailyTierInfo.current.textClass} ${dailyTierInfo.current.borderClass}`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                        style={{ backgroundColor: dailyTierInfo.current.swatchHex }}
+                      />
+                      {dailyTierInfo.current.id}
+                    </span>
                   </div>
-                  <div className="font-mono-stat text-[11px] text-zinc-300">{bestDailyScore} pts</div>
+                  <div className="font-mono-stat text-[11px] text-zinc-300 mt-1">{bestDailyScore} pts</div>
                 </div>
               )}
             </div>
@@ -610,12 +619,24 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
               </div>
               {dailyStatus.lastSession && (
                 <div className="flex items-center justify-between text-[11px] pt-1 hairline-t tabular-nums">
-                  <span className="text-zinc-400">
-                    Last test:{' '}
-                    <span className="font-bold text-white">
-                      {dailyStatus.lastSession.details?.totalPoints ?? 0} pts
+                  <span className="text-zinc-400 inline-flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      Last test:{' '}
+                      <span className="font-bold text-white">
+                        {dailyStatus.lastSession.details?.totalPoints ?? 0} pts
+                      </span>
                     </span>
-                    {lastDailyTier ? ` (${lastDailyTier.id})` : ''}
+                    {lastDailyTier && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide inline-flex items-center gap-1 ${lastDailyTier.bgClass} ${lastDailyTier.textClass} ${lastDailyTier.borderClass}`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0 border border-white/60"
+                          style={{ backgroundColor: lastDailyTier.swatchHex }}
+                        />
+                        {lastDailyTier.id}
+                      </span>
+                    )}
                   </span>
                   {dailyStatus.deltaFromPrev !== null && (
                     <span
@@ -1104,6 +1125,7 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
               const playerColor =
                 players.find((p) => p.id === rec.playerId)?.color || rec.playerColor;
               const pal = getPlayerColorPalette(playerColor);
+              const jdcTier = getDailyCombineSessionTier(rec);
               return (
                 <motion.button
                   key={rec.id}
@@ -1120,7 +1142,20 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
                   className="w-full text-left px-3.5 py-2.5 border flex items-center justify-between gap-3 transition-transform rounded-xl"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-white truncate">{rec.title}</div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-bold text-white truncate">{rec.title}</span>
+                      {jdcTier && (
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wide inline-flex items-center gap-1 shrink-0 ${jdcTier.bgClass} ${jdcTier.textClass} ${jdcTier.borderClass}`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0 border border-white/60"
+                            style={{ backgroundColor: jdcTier.swatchHex }}
+                          />
+                          {jdcTier.id}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5 text-[11px] text-zinc-300 truncate mt-0.5">
                       <span
                         className="w-2 h-2 rounded-full shrink-0"
@@ -1138,7 +1173,7 @@ export const PracticeHub: React.FC<PracticeHubProps> = ({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <div
                       className="font-display text-2xl font-extrabold tabular-nums leading-none"
-                      style={{ color: pal.text }}
+                      style={{ color: jdcTier ? jdcTier.hex : pal.text }}
                     >
                       {rec.primaryMetric}
                     </div>

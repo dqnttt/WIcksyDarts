@@ -876,53 +876,17 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
   const finalizeDailyPractice = (snap: DailyPracticeSnapshot) => {
     if (sessionSaved) return;
     const sessionId = `prac_${Date.now()}`;
-    const dcSessionId = `${sessionId}_dc`;
     const nowTs = Date.now();
     const dateLabel = new Date().toLocaleDateString();
 
     const s1Avg3 = Number(((snap.s1Points / DAILY_PRACTICE_POWER_DARTS) * 3).toFixed(1));
     const s1TreblePct = Math.round((snap.s1Trebles / DAILY_PRACTICE_POWER_DARTS) * 100);
     const s2TotalDarts = snap.s2State.totalDarts;
-    const s2Count = Math.max(1, snap.s2State.perTarget.length);
-    const s2AvgPer = (s2TotalDarts / s2Count).toFixed(1);
     const s2FirstHits = snap.s2State.perTarget.filter((r) => r.hits > 0 && r.darts === 1).length;
-    let s2Worst: { token: string; darts: number } | null = null;
-    for (const row of snap.s2State.perTarget) {
-      if (!s2Worst || row.darts > s2Worst.darts) {
-        s2Worst = { token: row.token, darts: row.darts };
-      }
-    }
     const totalDarts = snap.s1DartsThrown + s2TotalDarts + snap.s3TotalDarts;
 
     lastSavedSessionIdRef.current = sessionId;
     setSessionSaved(true);
-
-    // Record Stage 2 as a real Doubles Clock session so it counts toward Doubles Clock stats & records
-    const doublesClockRecord: PracticeSessionRecord = {
-      id: dcSessionId,
-      timestamp: nowTs + 1,
-      date: dateLabel,
-      playerId: player.id,
-      playerName: player.name,
-      playerColor: player.color,
-      kind: 'doubles_clock',
-      title: snap.s2IncludeBull
-        ? 'Doubles Clock (D1–D20 + Bull)'
-        : 'Doubles Clock (D1–D20)',
-      primaryMetric: `${s2TotalDarts} darts`,
-      secondaryMetric: `${s2AvgPer} avg/dbl · ${s2FirstHits} first-dart · Daily`,
-      summary: `Cleared in ${s2TotalDarts} darts (Daily Practice)`,
-      hitMap: snap.s2State.hitMap,
-      details: {
-        dartsThrown: s2TotalDarts,
-        perTarget: snap.s2State.perTarget,
-        inputStyle: 'quick',
-        includeBull: snap.s2IncludeBull,
-        firstDartHits: s2FirstHits,
-        avgDartsPerDouble: s2AvgPer,
-        worstDouble: s2Worst,
-      },
-    };
 
     onCompleteSession(
       {
@@ -960,15 +924,10 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
       {
         bestDailyPracticeScoring3DA: s1Avg3,
         bestDailyPracticeCheckoutScore: snap.s3Score,
-      },
-      [
-        {
-          record: doublesClockRecord,
-          bestPatch: snap.s2IncludeBull
-            ? { bestDoublesClockBullDarts: s2TotalDarts }
-            : { bestDoublesClockDarts: s2TotalDarts },
-        },
-      ]
+        ...(snap.s2IncludeBull
+          ? { bestDoublesClockBullDarts: s2TotalDarts }
+          : { bestDoublesClockDarts: s2TotalDarts }),
+      }
     );
   };
 
@@ -2713,13 +2672,23 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
           animate={{ opacity: 1, y: 0 }}
           className="space-y-4 pb-4"
         >
-          <div className="surface-card-active rounded-2xl p-5 text-center space-y-2">
+          <div
+            className="surface-card-active rounded-2xl p-5 text-center space-y-2.5 border"
+            style={{
+              borderColor: `${tierInfo.current.hex}77`,
+              boxShadow: `0 0 28px -12px ${tierInfo.current.swatchHex}66`,
+            }}
+          >
             <Trophy className="w-10 h-10 mx-auto" style={{ color: tierInfo.current.hex }} />
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex items-center justify-center">
               <span
-                className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold uppercase tracking-wider ${tierInfo.current.bgClass} ${tierInfo.current.textClass} ${tierInfo.current.borderClass}`}
+                className={`px-3.5 py-1 rounded-lg border text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 ${tierInfo.current.bgClass} ${tierInfo.current.textClass} ${tierInfo.current.borderClass}`}
               >
-                {tierInfo.current.id} Tier
+                <span
+                  className="w-3 h-3 rounded-full shrink-0 border border-white/60"
+                  style={{ backgroundColor: tierInfo.current.swatchHex }}
+                />
+                {tierInfo.current.id} Color Tier
               </span>
             </div>
             <h2 className="font-display text-4xl font-black uppercase tracking-tight text-white leading-none">
@@ -2737,10 +2706,10 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
                 ? `${tierInfo.pointsNeeded} pts from ${tierInfo.next.id} tier (${tierInfo.next.min}+)`
                 : 'Top Gold tier achieved!'}
             </div>
-            <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden mt-1">
+            <div className="w-full h-2.5 rounded-full bg-white/[0.08] overflow-hidden mt-1">
               <div
                 className="h-full rounded-full transition-all"
-                style={{ width: `${tierInfo.progressPct}%`, backgroundColor: tierInfo.current.hex }}
+                style={{ width: `${tierInfo.progressPct}%`, backgroundColor: tierInfo.current.swatchHex }}
               />
             </div>
           </div>
@@ -2897,9 +2866,19 @@ export const PracticeArena: React.FC<PracticeArenaProps> = ({
               >
                 {dc57State.totalScore}
               </div>
-              <div className="text-[10px] font-bold mt-0.5" style={{ color: tierInfo.current.hex }}>
-                {tierInfo.current.id}
-                {tierInfo.next ? ` · +${tierInfo.pointsNeeded} to ${tierInfo.next.id}` : ' (Max!)'}
+              <div className="mt-1 flex items-center justify-end gap-1.5">
+                <span
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wide inline-flex items-center gap-1 ${tierInfo.current.bgClass} ${tierInfo.current.textClass} ${tierInfo.current.borderClass}`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0 border border-white/60"
+                    style={{ backgroundColor: tierInfo.current.swatchHex }}
+                  />
+                  {tierInfo.current.id}
+                </span>
+                <span className="text-[10px] font-semibold text-zinc-400">
+                  {tierInfo.next ? `+${tierInfo.pointsNeeded} to ${tierInfo.next.id}` : 'Max!'}
+                </span>
               </div>
             </div>
           </div>

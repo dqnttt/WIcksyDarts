@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Smartphone, ChevronRight, Cloud, Copy, Download, Play, RefreshCw, Upload, Volume2 } from 'lucide-react';
+import { Smartphone, ChevronRight, Cloud, Copy, Download, Play, RefreshCw, Square, Upload, Volume2 } from 'lucide-react';
 import { getSavedUpdateRepo, saveUpdateRepo } from '../appUpdate';
 import { APP_VERSION } from '../appVersion';
 import { SoundFX, VoiceCaller } from '../audio';
@@ -73,6 +73,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [backupStatus, setBackupStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [updateRepo, setUpdateRepo] = useState<string>(() => getSavedUpdateRepo());
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [previewingSong, setPreviewingSong] = useState(false);
   const voiceRate =
     typeof settings.voiceRate === 'number'
       ? Math.max(0.85, Math.min(1.2, settings.voiceRate))
@@ -81,11 +82,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     typeof settings.voiceVolume === 'number' && Number.isFinite(settings.voiceVolume)
       ? Math.max(0, Math.min(1, settings.voiceVolume))
       : 1.0;
+  const victoryMusicVolume =
+    typeof settings.victoryMusicVolume === 'number' && Number.isFinite(settings.victoryMusicVolume)
+      ? Math.max(0, Math.min(1, settings.victoryMusicVolume))
+      : 1.0;
   const gradientSpeed =
     typeof settings.gradientSpeed === 'number' && Number.isFinite(settings.gradientSpeed)
       ? Math.max(0, Math.min(3, settings.gradientSpeed))
       : 1.0;
   const isGradientTheme = (settings.theme || '').startsWith('grad_');
+
+  useEffect(() => {
+    return () => {
+      SoundFX.stopVictorySong();
+    };
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -268,6 +279,61 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               step={0.05}
               value={voiceVolume}
               onChange={(e) => onUpdateSetting('voiceVolume', Number(e.target.value))}
+              className="w-full accent-[var(--accent)]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-zinc-400 font-medium">Victory Song Volume</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (previewingSong) {
+                      SoundFX.stopVictorySong();
+                      setPreviewingSong(false);
+                    } else {
+                      SoundFX.enabled = true;
+                      SoundFX.victoryMusicEnabled = true;
+                      SoundFX.setVictoryVolume(victoryMusicVolume > 0 ? victoryMusicVolume : 0.5);
+                      if (victoryMusicVolume <= 0) {
+                        onUpdateSetting('victoryMusicVolume', 0.5);
+                      }
+                      SoundFX.playVictorySong();
+                      setPreviewingSong(true);
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded-md surface-key text-[10px] font-bold accent-text inline-flex items-center gap-1 min-h-[24px]"
+                >
+                  {previewingSong ? (
+                    <>
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      Stop
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      Preview
+                    </>
+                  )}
+                </button>
+                <span className="font-mono-stat text-zinc-200 w-9 text-right">
+                  {Math.round(victoryMusicVolume * 100)}%
+                </span>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={victoryMusicVolume}
+              onChange={(e) => {
+                const nextVol = Number(e.target.value);
+                onUpdateSetting('victoryMusicVolume', nextVol);
+                SoundFX.setVictoryVolume(nextVol);
+              }}
               className="w-full accent-[var(--accent)]"
             />
           </div>

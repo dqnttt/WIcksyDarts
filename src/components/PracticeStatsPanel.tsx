@@ -8,6 +8,7 @@ import {
   getDailyPracticeStatus,
   getDaysSinceLastBenchmark,
   getPlayerColorPalette,
+  isLinkedDailyDoublesClockSession,
   matchScoringDrillPresetByTitle,
   type PracticeKind,
   type PracticeSessionRecord,
@@ -129,12 +130,31 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
     const chrono = [...practiceSessions].sort((a, b) => a.timestamp - b.timestamp);
     return chrono.filter((s) => {
       if (effectivePlayerId !== 'all' && s.playerId !== effectivePlayerId) return false;
-      if (s.kind !== mode) return false;
-      if (mode === 'doubles_clock' && doublesVariant !== 'all') {
-        const incBull = Boolean(s.details?.includeBull);
-        if (doublesVariant === 'bull' && !incBull) return false;
-        if (doublesVariant === 'std' && incBull) return false;
+      if (mode === 'doubles_clock') {
+        const isStandaloneDc =
+          s.kind === 'doubles_clock' &&
+          !(
+            isLinkedDailyDoublesClockSession(s) &&
+            practiceSessions.some(
+              (other) =>
+                other.kind === 'daily_practice' &&
+                other.playerId === s.playerId &&
+                Math.abs(other.timestamp - s.timestamp) < 10_000
+            )
+          );
+        const isDailyWithDc =
+          s.kind === 'daily_practice' &&
+          typeof s.details?.stage2Darts === 'number' &&
+          s.details.stage2Darts > 0;
+        if (!isStandaloneDc && !isDailyWithDc) return false;
+        if (doublesVariant !== 'all') {
+          const incBull = Boolean(s.details?.includeBull);
+          if (doublesVariant === 'bull' && !incBull) return false;
+          if (doublesVariant === 'std' && incBull) return false;
+        }
+        return true;
       }
+      if (s.kind !== mode) return false;
       if (mode === 'checkout' && checkoutFilter !== 'all') {
         const is121Run = s.details?.drillMode === '121' || typeof s.details?.peakTarget === 'number';
         const isC40Run = s.details?.drillMode === 'catch40' || typeof s.details?.catch40Score === 'number';
@@ -258,22 +278,34 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
           value: d.doublesHit,
           fmt: `${d.doublesHit}/21`,
         });
-      } else if (metricMeta.id === 'dc_darts' && d.dartsThrown > 0) {
-        out.push({
-          session: s,
-          date: dateShort,
-          label: `${s.title} · ${s.playerName}`,
-          value: d.dartsThrown,
-          fmt: `${d.dartsThrown}d`,
-        });
-      } else if (metricMeta.id === 'dc_first' && typeof d.firstDartHits === 'number') {
-        out.push({
-          session: s,
-          date: dateShort,
-          label: `${s.title} · ${s.playerName}`,
-          value: d.firstDartHits,
-          fmt: `${d.firstDartHits}`,
-        });
+      } else if (metricMeta.id === 'dc_darts') {
+        const dcDarts = s.kind === 'daily_practice' ? d.stage2Darts : d.dartsThrown;
+        if (typeof dcDarts === 'number' && dcDarts > 0) {
+          out.push({
+            session: s,
+            date: dateShort,
+            label:
+              s.kind === 'daily_practice'
+                ? `Daily Doubles (${d.includeBull ? 'D1–D20 + Bull' : 'D1–D20'}) · ${s.playerName}`
+                : `${s.title} · ${s.playerName}`,
+            value: dcDarts,
+            fmt: `${dcDarts}d`,
+          });
+        }
+      } else if (metricMeta.id === 'dc_first') {
+        const dcFirst = s.kind === 'daily_practice' ? d.stage2FirstHits : d.firstDartHits;
+        if (typeof dcFirst === 'number') {
+          out.push({
+            session: s,
+            date: dateShort,
+            label:
+              s.kind === 'daily_practice'
+                ? `Daily Doubles (${d.includeBull ? 'D1–D20 + Bull' : 'D1–D20'}) · ${s.playerName}`
+                : `${s.title} · ${s.playerName}`,
+            value: dcFirst,
+            fmt: `${dcFirst}`,
+          });
+        }
       } else if (metricMeta.id === 'co_peak' && typeof d.peakTarget === 'number') {
         out.push({
           session: s,
@@ -367,7 +399,10 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
     for (const s of matchingSessions) {
       const d = s.details;
       if (!d) continue;
-      totalDarts += d.dartsThrown || 0;
+      totalDarts +=
+        mode === 'doubles_clock' && s.kind === 'daily_practice'
+          ? d.stage2Darts || 0
+          : d.dartsThrown || 0;
       if (mode === 'daily_practice') {
         dpCount += 1;
         if (typeof d.stage1Avg3 === 'number') dpBest3da = Math.max(dpBest3da, d.stage1Avg3);
@@ -385,15 +420,17 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
           dailyDblSum += d.doublesHit;
         }
       } else if (mode === 'doubles_clock') {
-        if (d.dartsThrown > 0) {
+        const dcDarts = s.kind === 'daily_practice' ? d.stage2Darts : d.dartsThrown;
+        const dcFirst = s.kind === 'daily_practice' ? d.stage2FirstHits : d.firstDartHits;
+        if (typeof dcDarts === 'number' && dcDarts > 0) {
           if (d.includeBull) {
-            if (bestDcBull === null || d.dartsThrown < bestDcBull) bestDcBull = d.dartsThrown;
-          } else if (bestDcStd === null || d.dartsThrown < bestDcStd) {
-            bestDcStd = d.dartsThrown;
+            if (bestDcBull === null || dcDarts < bestDcBull) bestDcBull = dcDarts;
+          } else if (bestDcStd === null || dcDarts < bestDcStd) {
+            bestDcStd = dcDarts;
           }
         }
-        if (typeof d.firstDartHits === 'number') {
-          firstHitsSum += d.firstDartHits;
+        if (typeof dcFirst === 'number') {
+          firstHitsSum += dcFirst;
           firstHitsCount += 1;
         }
       } else if (mode === 'checkout') {
@@ -443,6 +480,7 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
       scHighTurn: scHighTurn > 0 ? `${scHighTurn}` : '—',
       dailyBest,
       dailyBestLabel: dailyCount > 0 ? `${dailyBest}` : '—',
+      dailyTierMeta: dailyCount > 0 ? getDailyCombineTier(dailyBest) : null,
       dailyTierLabel: dailyCount > 0 ? getDailyCombineTier(dailyBest).id : '—',
       dailyAvgLabel: dailyCount > 0 ? `${Math.round(dailySum / dailyCount)}` : '—',
       dailyAvgDbl: dailyCount > 0 ? `${(dailyDblSum / dailyCount).toFixed(1)}/21` : '—',
@@ -800,8 +838,23 @@ export const PracticeStatsPanel: React.FC<PracticeStatsPanelProps> = ({
               </div>
               <div className="surface-inset rounded-xl p-2.5">
                 <div className="text-[10px] text-zinc-400">Best Tier</div>
-                <div className="font-mono-stat text-base font-bold text-amber-300 mt-0.5">
-                  {modeStats.dailyTierLabel}
+                <div className="mt-1 flex items-center gap-1.5">
+                  {modeStats.dailyTierMeta ? (
+                    <>
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                        style={{ backgroundColor: modeStats.dailyTierMeta.swatchHex }}
+                      />
+                      <span
+                        className="font-mono-stat text-base font-bold leading-none"
+                        style={{ color: modeStats.dailyTierMeta.hex }}
+                      >
+                        {modeStats.dailyTierMeta.id}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-mono-stat text-base font-bold text-zinc-400">—</span>
+                  )}
                 </div>
               </div>
               <div className="surface-inset rounded-xl p-2.5">

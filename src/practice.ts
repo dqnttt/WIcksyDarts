@@ -314,6 +314,7 @@ export interface DailyCombineTierMeta {
   min: number;
   max: number | null;
   hex: string;
+  swatchHex: string;
   bgClass: string;
   textClass: string;
   borderClass: string;
@@ -323,14 +324,14 @@ export const DAILY_COMBINE_TOTAL_DARTS = 57;
 export const DAILY_COMBINE_MAX_SCORE = 3380;
 
 export const DAILY_COMBINE_TIERS: DailyCombineTierMeta[] = [
-  { id: 'White', min: 0, max: 149, hex: '#e4e4e7', bgClass: 'bg-zinc-200/15', textClass: 'text-zinc-100', borderClass: 'border-zinc-300/40' },
-  { id: 'Purple', min: 150, max: 299, hex: '#c084fc', bgClass: 'bg-purple-500/15', textClass: 'text-purple-300', borderClass: 'border-purple-400/45' },
-  { id: 'Yellow', min: 300, max: 449, hex: '#facc15', bgClass: 'bg-yellow-500/15', textClass: 'text-yellow-300', borderClass: 'border-yellow-400/45' },
-  { id: 'Green', min: 450, max: 599, hex: '#34d399', bgClass: 'bg-emerald-500/15', textClass: 'text-emerald-300', borderClass: 'border-emerald-400/45' },
-  { id: 'Blue', min: 600, max: 699, hex: '#38bdf8', bgClass: 'bg-sky-500/15', textClass: 'text-sky-300', borderClass: 'border-sky-400/45' },
-  { id: 'Red', min: 700, max: 849, hex: '#fb7185', bgClass: 'bg-rose-500/15', textClass: 'text-rose-300', borderClass: 'border-rose-400/45' },
-  { id: 'Black', min: 850, max: 1249, hex: '#a1a1aa', bgClass: 'bg-zinc-900', textClass: 'text-white', borderClass: 'border-zinc-400/60' },
-  { id: 'Gold', min: 1250, max: null, hex: '#fbbf24', bgClass: 'bg-amber-400/20', textClass: 'text-amber-300', borderClass: 'border-amber-400/60' },
+  { id: 'White', min: 0, max: 149, hex: '#f4f4f5', swatchHex: '#f4f4f5', bgClass: 'bg-zinc-100/20', textClass: 'text-white', borderClass: 'border-zinc-200/75' },
+  { id: 'Purple', min: 150, max: 299, hex: '#c084fc', swatchHex: '#a855f7', bgClass: 'bg-purple-500/25', textClass: 'text-purple-200', borderClass: 'border-purple-400/75' },
+  { id: 'Yellow', min: 300, max: 449, hex: '#facc15', swatchHex: '#eab308', bgClass: 'bg-yellow-400/25', textClass: 'text-yellow-200', borderClass: 'border-yellow-300/75' },
+  { id: 'Green', min: 450, max: 599, hex: '#34d399', swatchHex: '#10b981', bgClass: 'bg-emerald-500/25', textClass: 'text-emerald-200', borderClass: 'border-emerald-400/75' },
+  { id: 'Blue', min: 600, max: 699, hex: '#38bdf8', swatchHex: '#0ea5e9', bgClass: 'bg-sky-500/25', textClass: 'text-sky-200', borderClass: 'border-sky-400/75' },
+  { id: 'Red', min: 700, max: 849, hex: '#fb7185', swatchHex: '#f43f5e', bgClass: 'bg-rose-500/25', textClass: 'text-rose-200', borderClass: 'border-rose-400/75' },
+  { id: 'Black', min: 850, max: 1249, hex: '#e4e4e7', swatchHex: '#09090b', bgClass: 'bg-zinc-950/95', textClass: 'text-white', borderClass: 'border-zinc-300/75' },
+  { id: 'Gold', min: 1250, max: null, hex: '#fbbf24', swatchHex: '#f59e0b', bgClass: 'bg-amber-400/25', textClass: 'text-amber-200', borderClass: 'border-amber-300/80' },
 ];
 
 export type DailyCombineDartSpec =
@@ -412,6 +413,30 @@ export function getDailyCombineTier(score: number): DailyCombineTierMeta {
     if (score >= DAILY_COMBINE_TIERS[i].min) return DAILY_COMBINE_TIERS[i];
   }
   return DAILY_COMBINE_TIERS[0];
+}
+
+export function getDailyCombineSessionTier(session: PracticeSessionRecord): DailyCombineTierMeta | null {
+  if (session.kind !== 'daily_combine') return null;
+  const id = session.details?.combineTier;
+  if (id) {
+    const byId = DAILY_COMBINE_TIERS.find((t) => t.id === id);
+    if (byId) return byId;
+  }
+  if (typeof session.details?.totalPoints === 'number') {
+    return getDailyCombineTier(session.details.totalPoints);
+  }
+  const parsed = Number.parseInt(session.primaryMetric, 10);
+  return Number.isFinite(parsed) ? getDailyCombineTier(parsed) : DAILY_COMBINE_TIERS[0];
+}
+
+export function isLinkedDailyDoublesClockSession(session: PracticeSessionRecord): boolean {
+  return (
+    session.kind === 'doubles_clock' &&
+    Boolean(
+      session.summary?.includes('(Daily Practice)') ||
+        session.secondaryMetric?.endsWith('· Daily')
+    )
+  );
 }
 
 export function getNextDailyCombineTier(score: number): {
@@ -937,6 +962,21 @@ export function computePracticeBestsFromSessions(
             d.stage1Avg3 > existing.bestDailyPracticeScoring3DA)
         ) {
           existing.bestDailyPracticeScoring3DA = d.stage1Avg3;
+        }
+        if (typeof d.stage2Darts === 'number' && d.stage2Darts > 0) {
+          if (d.includeBull) {
+            if (
+              existing.bestDoublesClockBullDarts === null ||
+              d.stage2Darts < existing.bestDoublesClockBullDarts
+            ) {
+              existing.bestDoublesClockBullDarts = d.stage2Darts;
+            }
+          } else if (
+            existing.bestDoublesClockDarts === null ||
+            d.stage2Darts < existing.bestDoublesClockDarts
+          ) {
+            existing.bestDoublesClockDarts = d.stage2Darts;
+          }
         }
         if (
           typeof d.stage3Score === 'number' &&

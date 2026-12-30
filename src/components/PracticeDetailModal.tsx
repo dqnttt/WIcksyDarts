@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, RefreshCw, Trash2 } from 'lucide-react';
 import {
-  getDailyCombineTier,
+  getDailyCombineSessionTier,
   getPlayerColorPalette,
   type PracticeSessionRecord,
 } from '../practice';
@@ -50,6 +50,7 @@ export const PracticeDetailModal: React.FC<PracticeDetailModalProps> = ({
   const resolvedColor =
     players.find((p) => p.id === session.playerId)?.color || session.playerColor;
   const pal = getPlayerColorPalette(resolvedColor);
+  const jdcTier = getDailyCombineSessionTier(session);
 
   return (
     <Modal
@@ -64,15 +65,31 @@ export const PracticeDetailModal: React.FC<PracticeDetailModalProps> = ({
           className="rounded-2xl border p-4 flex items-center justify-between gap-3"
           style={pal.cardStyle}
         >
-          <div>
-            <div className="text-[11px] font-semibold text-zinc-300">Session Result</div>
-            <div className="font-display text-4xl font-black accent-text leading-none mt-1 tabular-nums">
-              {session.primaryMetric}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-semibold text-zinc-300">Session Result</span>
+              {jdcTier && (
+                <span
+                  className={`px-2.5 py-0.5 rounded-md border text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 ${jdcTier.bgClass} ${jdcTier.textClass} ${jdcTier.borderClass}`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                    style={{ backgroundColor: jdcTier.swatchHex }}
+                  />
+                  {jdcTier.id} Tier
+                </span>
+              )}
+            </div>
+            <div
+              className="font-display text-4xl font-black leading-none mt-1 tabular-nums"
+              style={jdcTier ? { color: jdcTier.hex } : undefined}
+            >
+              <span className={jdcTier ? undefined : 'accent-text'}>{session.primaryMetric}</span>
             </div>
             <div className="text-xs text-zinc-200 mt-1">{session.secondaryMetric}</div>
           </div>
           {d?.dartsThrown ? (
-            <div className="text-right tabular-nums">
+            <div className="text-right tabular-nums shrink-0">
               <div className="text-[11px] text-zinc-500">Darts</div>
               <div className="font-display text-3xl font-extrabold text-white leading-none mt-1">
                 {d.dartsThrown}
@@ -370,14 +387,26 @@ export const PracticeDetailModal: React.FC<PracticeDetailModalProps> = ({
 
         {/* JDC BENCHMARK TEST BREAKDOWN */}
         {session.kind === 'daily_combine' && d && (() => {
-          const tier = getDailyCombineTier(d.totalPoints ?? 0);
+          const tier = jdcTier ?? getDailyCombineSessionTier(session);
           return (
             <div className="space-y-3">
               <div className="surface-inset rounded-2xl p-3.5 grid grid-cols-3 gap-2.5 text-center tabular-nums">
                 <div>
-                  <div className="text-[10px] text-zinc-400">Tier</div>
-                  <div className={`font-mono-stat text-base font-black mt-0.5 ${tier.textClass}`}>
-                    {d.combineTier ?? tier.id}
+                  <div className="text-[10px] text-zinc-400">Color Tier</div>
+                  <div className="mt-1 flex justify-center">
+                    {tier ? (
+                      <span
+                        className={`px-2 py-0.5 rounded-md border text-xs font-extrabold uppercase tracking-wide inline-flex items-center gap-1.5 ${tier.bgClass} ${tier.textClass} ${tier.borderClass}`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                          style={{ backgroundColor: tier.swatchHex }}
+                        />
+                        {tier.id}
+                      </span>
+                    ) : (
+                      <span className="font-mono-stat text-base font-black text-white">—</span>
+                    )}
                   </div>
                 </div>
                 <div>
