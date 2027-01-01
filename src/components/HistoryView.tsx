@@ -92,27 +92,39 @@ const HistoryMatchRow = memo<{
 
       {item.scoreboard.length > 0 && (
         <div className="pt-2 hairline-t space-y-1">
-          {item.scoreboard.map((row) => (
-            <div
-              key={`${item.id}_${row.playerId}`}
-              className="flex items-center justify-between text-xs gap-2"
-            >
-              <span
-                className={`truncate ${
-                  row.playerId === item.winnerId ? 'font-bold text-white' : 'text-zinc-400'
-                }`}
+          {item.scoreboard.map((row) => {
+            const ps = item.perPlayerStats?.[row.playerId] as Record<string, any> | undefined;
+            const playerThrows =
+              item.mode === 'x01' && !ps?.isManualEntry ? Number(ps?.dartsThrown) || 0 : 0;
+            return (
+              <div
+                key={`${item.id}_${row.playerId}`}
+                className="flex items-center justify-between text-xs gap-2"
               >
-                {row.name}
-              </span>
-              <span
-                className={`font-mono-stat font-semibold shrink-0 ${
-                  row.playerId === item.winnerId ? 'accent-text' : 'text-zinc-300'
-                }`}
-              >
-                {row.scoreText}
-              </span>
-            </div>
-          ))}
+                <span
+                  className={`truncate ${
+                    row.playerId === item.winnerId ? 'font-bold text-white' : 'text-zinc-400'
+                  }`}
+                >
+                  {row.name}
+                </span>
+                <span className="flex items-center gap-1.5 shrink-0 font-mono-stat tabular-nums">
+                  {playerThrows > 0 && (
+                    <span className="text-[10px] font-semibold text-zinc-500">
+                      {playerThrows} thr
+                    </span>
+                  )}
+                  <span
+                    className={`font-semibold ${
+                      row.playerId === item.winnerId ? 'accent-text' : 'text-zinc-300'
+                    }`}
+                  >
+                    {row.scoreText}
+                  </span>
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </button>

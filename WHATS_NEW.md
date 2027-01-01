@@ -26,6 +26,7 @@
 - Added a Your Clubs list in Shared Club Sync so any club you create or join stays saved for one-tap rejoining even after leaving
 - Added automatic offline club queueing so matches and practice played offline are temporarily stored on your device, uploaded to your club as soon as you are online, and removed from the device afterward
 - Added a "Hot Hand" pre-game option in Around the Clock where hitting all 3 darts lets you keep throwing until you miss
+- Added a per-player total throw count to X01 games across the live scoreboard, victory screen, match history cards, and match details
 
 
 

@@ -620,11 +620,16 @@ export const MatchView: React.FC<MatchViewProps> = React.memo(({
                     {activeAvg}
                   </div>
                 </div>
-                {activePlayer.lastTurnScore !== null && (
-                  <div className="text-sm text-zinc-400">
-                    Last <span className="font-bold text-zinc-200">{activePlayer.lastTurnScore}</span>
+                <div className="space-y-0.5 text-sm text-zinc-400">
+                  <div>
+                    Throws <span className="font-bold text-zinc-200">{activePlayer.dartsThrown}</span>
                   </div>
-                )}
+                  {activePlayer.lastTurnScore !== null && (
+                    <div>
+                      Last <span className="font-bold text-zinc-200">{activePlayer.lastTurnScore}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             </button>
           ) : m.players.length === 2 ? (
@@ -699,21 +704,26 @@ export const MatchView: React.FC<MatchViewProps> = React.memo(({
                       >
                         {isPBullHunt ? 'BULL' : p.score}
                       </motion.div>
-                      <div className="mt-2.5 flex items-center justify-between text-xs sm:text-sm text-zinc-200 tabular-nums">
-                        <span>
-                          Avg <span className="font-bold text-white">{avg}</span>
-                        </span>
-                        <span className="font-semibold">
-                          {isPBullHunt
-                            ? `${p.camdenBullDarts || 0} tries`
-                            : p.lastTurnScore !== null
-                              ? `Last ${p.lastTurnScore}`
-                              : p.opened
-                                ? isP251
-                                  ? 'Sgl Out'
-                                  : 'Open'
-                                : 'Dbl In'}
-                        </span>
+                      <div className="mt-2.5 space-y-0.5 text-xs sm:text-sm text-zinc-200 tabular-nums">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>
+                            Avg <span className="font-bold text-white">{avg}</span>
+                          </span>
+                          <span className="font-semibold">
+                            {isPBullHunt
+                              ? `${p.camdenBullDarts || 0} tries`
+                              : p.lastTurnScore !== null
+                                ? `Last ${p.lastTurnScore}`
+                                : p.opened
+                                  ? isP251
+                                    ? 'Sgl Out'
+                                    : 'Open'
+                                  : 'Dbl In'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] sm:text-xs text-zinc-300">
+                          Throws <span className="font-bold text-white">{p.dartsThrown}</span>
+                        </div>
                       </div>
                     </motion.div>
                   </button>
@@ -773,9 +783,12 @@ export const MatchView: React.FC<MatchViewProps> = React.memo(({
                           </span>
                         ) : null}
                       </div>
-                      <div className="flex items-center gap-3 text-xs font-semibold text-zinc-300 tabular-nums">
+                      <div className="flex items-center gap-x-3 gap-y-0.5 flex-wrap text-xs font-semibold text-zinc-300 tabular-nums">
                         <span>
                           Avg <span className="text-white font-bold">{avg}</span>
+                        </span>
+                        <span>
+                          Throws <span className="text-white font-bold">{p.dartsThrown}</span>
                         </span>
                         <span>{statusStr}</span>
                         {hasLegsOrSets && (
@@ -869,6 +882,14 @@ export const MatchView: React.FC<MatchViewProps> = React.memo(({
                           </div>
                           <div className="text-base sm:text-lg font-extrabold text-white leading-tight mt-0.5">
                             {activeAvg}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[9px] uppercase tracking-wider text-zinc-300 font-bold leading-none">
+                            Throws
+                          </div>
+                          <div className="text-base sm:text-lg font-extrabold text-white leading-tight mt-0.5">
+                            {activePlayer.dartsThrown}
                           </div>
                         </div>
                         {activePlayer.lastTurnScore !== null && (
@@ -987,7 +1008,12 @@ export const MatchView: React.FC<MatchViewProps> = React.memo(({
                           >
                             {isPBullHunt ? 'BULL' : p.score}
                           </motion.span>
-                          <span className="text-[11px] text-zinc-300 font-semibold">{avg}</span>
+                          <div className="text-right leading-tight">
+                            <div className="text-[11px] text-zinc-300 font-semibold">{avg}</div>
+                            <div className="text-[9px] text-zinc-400 font-semibold whitespace-nowrap">
+                              {p.dartsThrown}{isSuperCrowded ? 't' : ' thr'}
+                            </div>
+                          </div>
                         </div>
                       </motion.div>
                     </button>

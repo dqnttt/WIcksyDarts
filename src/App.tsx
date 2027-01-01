@@ -2325,9 +2325,9 @@ export default function App() {
           : `${turnTotal} · ${winLabel}`;
         const summary = isCamden
           ? wonViaBullHunt
-            ? `Camden Classic ${camdenYr} · Cleared 251 (${p.camdenSingleOutDart || 'Single'}) then hit ${winLabel} in ${p.camdenBullDarts || 1} dart${(p.camdenBullDarts || 1) === 1 ? '' : 's'}!`
-            : `Camden Classic ${camdenYr} · 501 Double Out ${turnTotal} (${winLabel}) · 3-Dart Avg ${avg}`
-          : `Checkout ${turnTotal} (${winLabel}) · 3-Dart Avg ${avg}${formatTag}`;
+            ? `Camden Classic ${camdenYr} · Cleared 251 (${p.camdenSingleOutDart || 'Single'}) then hit ${winLabel} in ${p.camdenBullDarts || 1} dart${(p.camdenBullDarts || 1) === 1 ? '' : 's'}! · ${p.dartsThrown} throws`
+            : `Camden Classic ${camdenYr} · 501 Double Out ${turnTotal} (${winLabel}) · 3-Dart Avg ${avg} · ${p.dartsThrown} throws`
+          : `Checkout ${turnTotal} (${winLabel}) · 3-Dart Avg ${avg}${formatTag} · ${p.dartsThrown} throws`;
 
         triggerBurst(burstHeadline, burstSub, 'gold');
         finishMatchAndSave(

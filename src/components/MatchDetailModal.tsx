@@ -543,32 +543,44 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
 
         {match.scoreboard.length > 0 && (
           <div className="divide-y divide-white/[0.07] border-y border-white/[0.07]">
-            {match.scoreboard.map((row, idx) => (
-              <div
-                key={row.playerId}
-                className="flex items-center justify-between py-2.5 text-xs"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="font-mono-stat text-zinc-500 font-bold">
-                    {String(idx + 1).padStart(2, '0')}
-                  </span>
-                  <span
-                    className={`font-bold truncate ${
-                      row.playerId === match.winnerId ? 'text-white' : 'text-zinc-300'
-                    }`}
-                  >
-                    {row.name}
-                  </span>
-                </div>
-                <span
-                  className={`font-mono-stat font-bold shrink-0 ${
-                    row.playerId === match.winnerId ? 'accent-text' : 'text-zinc-400'
-                  }`}
+            {match.scoreboard.map((row, idx) => {
+              const ps = match.perPlayerStats?.[row.playerId] as Record<string, any> | undefined;
+              const playerThrows =
+                match.mode === 'x01' && !ps?.isManualEntry ? Number(ps?.dartsThrown) || 0 : 0;
+              return (
+                <div
+                  key={row.playerId}
+                  className="flex items-center justify-between gap-2 py-2.5 text-xs"
                 >
-                  {row.scoreText}
-                </span>
-              </div>
-            ))}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="font-mono-stat text-zinc-500 font-bold">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span
+                      className={`font-bold truncate ${
+                        row.playerId === match.winnerId ? 'text-white' : 'text-zinc-300'
+                      }`}
+                    >
+                      {row.name}
+                    </span>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`font-mono-stat font-bold block ${
+                        row.playerId === match.winnerId ? 'accent-text' : 'text-zinc-400'
+                      }`}
+                    >
+                      {row.scoreText}
+                    </span>
+                    {playerThrows > 0 && (
+                      <span className="font-mono-stat text-[10px] font-semibold text-zinc-400 block tabular-nums">
+                        {playerThrows} throws
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
